@@ -4,3 +4,12 @@ local.properties
 *.jks
 *.keystore
 .env*
+*.noesisbackup
+*.enc
+*.apk
+*.aab
+*.log
+keystore.properties
+imports/
+exports/
+backups/
