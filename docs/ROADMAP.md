@@ -12,4 +12,3 @@
 | 8 Release | Debug APK and local checks | Real phone verification, accessibility/performance matrix, background processing, signing-key lifecycle, independent security review and stable release |
 
 The aspirational 95% automation target has not been measured or achieved. This version requires manual transaction coverage and reservations. No automatic monitoring, payments, purchases or subscription cancellation exists. No mature-release claim is made.
-
