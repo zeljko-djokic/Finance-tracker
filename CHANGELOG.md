@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.0 — 2026-12-02
+
+Discovery-first account/balance approval, a scoped private Drive AI report and verified manual-request writeback. Companion automation checks requests hourly and scans automatically on the 1st or on request. Normal flow avoids the separately configured direct Gmail OAuth client. Added exact report/schema/evidence validation, immutable IDs, account linking, individual/grouped payment review and conservative holds. Improved document-date detection and removed scan-period controls. Grouped Settings into four sections with Back navigation and larger bottom icons/targets. Tests remain synthetic; actual explicitly authorized source processing stays private and outside Git. Live secure-phone Drive/biometric and future scheduled execution remain unverified.
 ## 0.4.0 — 2026-12-02
 
 Automatic system authentication on app entry with a fingerprint retry affordance, replacing the Unlock button. Four main tabs; account management moved to Settings/Home without deleting account data. Equal-size coloured capture actions and direct Google authorization/scan from Scour Email; removed the setup checklist. Added exact-data income/spending trend bars, income-source/category rings and savings-goal allocation rings with text legends and negative-refund handling. The user chose separate daily chat reports, scheduled at 09:00 Belgrade; no chat-to-ledger synchronization or OpenAI key in the app. Android Gmail remains subject to real consent/provider configuration. Extended exact dashboard tests and native phone-width layout checks.

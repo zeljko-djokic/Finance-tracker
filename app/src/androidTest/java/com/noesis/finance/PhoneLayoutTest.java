@@ -118,7 +118,19 @@ public class PhoneLayoutTest {
             for (boolean dark : new boolean[] {false, true})
               for (int width : new int[] {360, 390, 412})
                 for (String page :
-                    new String[] {"Home", "Accounts", "Spending", "Goals", "Noēsis", "Email"}) {
+                    new String[] {
+                      "Home",
+                      "Accounts",
+                      "Spending",
+                      "Goals",
+                      "Noēsis",
+                      "Email",
+                      "Settings",
+                      "SettingsConnections",
+                      "SettingsMoney",
+                      "SettingsPrivacy",
+                      "SettingsData"
+                    }) {
                   Configuration config = new Configuration(original);
                   config.uiMode =
                       (config.uiMode & ~Configuration.UI_MODE_NIGHT_MASK)
@@ -150,7 +162,7 @@ public class PhoneLayoutTest {
                   assertFalse(contains(nav, "Accounts"));
                   for (int i = 0; i < 4; i++) {
                     View item = nav.getChildAt(i);
-                    assertTrue(item.getMeasuredHeight() >= 48 * density - 1);
+                    assertTrue(item.getMeasuredHeight() >= 72 * density - 1);
                     assertTrue(item.getRight() <= root.getWidth());
                   }
                   if (page.equals("Home")) {
@@ -168,13 +180,13 @@ public class PhoneLayoutTest {
                   if (page.equals("Email")) {
                     assertFalse(contains(root, "Google setup instructions"));
                     assertFalse(contains(root, "I completed Google Cloud setup"));
-                    assertTrue(contains(root, "Connect another Gmail account"));
+                    assertTrue(contains(root, "Connect private Drive report"));
                   }
                   if (width == 360) {
                     File file =
                         new File(
                             activity.getCacheDir(),
-                            "v040-"
+                            "v050-"
                                 + page.replace("ē", "e")
                                 + "-"
                                 + (dark ? "dark" : "light")
@@ -198,7 +210,7 @@ public class PhoneLayoutTest {
                           new FileOutputStream(
                               new File(
                                   activity.getCacheDir(),
-                                  "v040-Home-charts-" + (dark ? "dark" : "light") + ".png"))) {
+                                  "v050-Home-charts-" + (dark ? "dark" : "light") + ".png"))) {
                         bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
                       }
                       bitmap.recycle();

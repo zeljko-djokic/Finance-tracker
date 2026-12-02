@@ -294,7 +294,7 @@ public class MainActivity extends Activity {
         int request = deferredRequest;
         deferredUri = null;
         handleDocument(request, uri);
-      }
+      } else refreshAiFeed(null, false);
     } catch (Exception ex) {
       ledger = null;
       unlocked = true;
@@ -439,11 +439,33 @@ public class MainActivity extends Activity {
         });
     LinearLayout header = new LinearLayout(this);
     header.setGravity(Gravity.CENTER_VERTICAL);
+    if (!Arrays.asList("Home", "Spending", "Goals", "Noēsis").contains(page)) {
+      Button back =
+          button(
+              "‹",
+              () ->
+                  navigate(
+                      page.startsWith("Settings") && !page.equals("Settings")
+                          ? "Settings"
+                          : "Home"));
+      back.setTextSize(28);
+      back.setContentDescription("Back");
+      back.setMinWidth(0);
+      back.setMinimumWidth(0);
+      back.setPadding(0, 0, 0, 0);
+      header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
+    }
     LinearLayout heading = column();
     TextView brand = text("NOĒSIS", 21, fg);
     brand.setTypeface(null, Typeface.BOLD);
     heading.addView(brand);
-    heading.addView(text("Finance · " + page, 12, muted));
+    String caption =
+        page.equals("Email")
+            ? "AI inbox"
+            : page.equals("Accounts")
+                ? "My money"
+                : page.startsWith("Settings") ? "Preferences" : page;
+    heading.addView(text("Finance · " + caption, 12, muted));
     header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
     Button settings =
         button(
@@ -478,7 +500,7 @@ public class MainActivity extends Activity {
     LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(76), -2);
     cp.leftMargin = dp(12);
     period.addView(currencies, cp);
-    root.addView(period);
+    if (!page.equals("Email") && !page.startsWith("Settings")) root.addView(period);
     operationProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
     operationProgress.setIndeterminate(true);
     operationProgress.setVisibility(busy ? View.VISIBLE : View.GONE);
@@ -508,6 +530,10 @@ public class MainActivity extends Activity {
           showNoesis();
           break;
         case "Settings":
+        case "SettingsConnections":
+        case "SettingsMoney":
+        case "SettingsPrivacy":
+        case "SettingsData":
           showSettings();
           break;
         case "Review":
@@ -541,7 +567,16 @@ public class MainActivity extends Activity {
                 merchantFilter = null;
                 render();
               });
-      tab.setTextSize(11);
+      android.text.SpannableString tabLabel =
+          new android.text.SpannableString(icons[i] + "\n" + name);
+      tabLabel.setSpan(
+          new android.text.style.AbsoluteSizeSpan(28, true),
+          0,
+          icons[i].length(),
+          android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+      tab.setText(tabLabel);
+      tab.setTextSize(12);
+      tab.setMinHeight(dp(72));
       tab.setMinWidth(0);
       tab.setMinimumWidth(0);
       tab.setPadding(0, dp(4), 0, dp(4));
@@ -823,12 +858,28 @@ public class MainActivity extends Activity {
   }
 
   private void overview() throws Exception {
+    JSONObject ai = ledger.data.optJSONObject("aiFeed");
+    if (ai != null) {
+      int pending = 0;
+      JSONArray proposedAccounts = ai.optJSONArray("accounts"),
+          proposedPayments = ai.optJSONArray("transactions");
+      if (proposedAccounts != null)
+        for (int i = 0; i < proposedAccounts.length(); i++)
+          if (ReviewFeed.accountFor(ledger, proposedAccounts.getJSONObject(i).getString("id"))
+              == null) pending++;
+      if (proposedPayments != null)
+        for (int i = 0; i < proposedPayments.length(); i++)
+          if (!ledger.hasSource("ai-feed:" + proposedPayments.getJSONObject(i).getString("id")))
+            pending++;
+      if (pending > 0)
+        body.addView(primary("✦ " + pending + " AI discoveries · review", () -> navigate("Email")));
+    }
     boolean ready = ledger.complete(currency, LocalDate.now());
     long balance = ledger.balance(currency), safe = ledger.safeToSpend(currency);
     boolean any = !currentAccounts().isEmpty();
     card(
         "SAFE TO SPEND",
-        !any ? "Start with an account" : ready ? money(safe) : "Review data first",
+        !any ? "Discover your account" : ready ? money(safe) : "Review data first",
         !any
             ? "Your balances and financial records stay on this device."
             : ready
@@ -851,11 +902,11 @@ public class MainActivity extends Activity {
       title("A simpler financial routine");
       body.addView(
           text(
-              "Add one account to begin. Email connection and monthly budget are optional setup"
-                  + " steps.",
+              "Connect your private AI report and approve the discovered account. Monthly budget is"
+                  + " an optional setup steps.",
               15,
               muted));
-      body.addView(primary("Add your first account", this::accountForm));
+      body.addView(primary("Review discovered accounts", this::accountForm));
       return;
     }
     body.addView(
@@ -1511,49 +1562,92 @@ public class MainActivity extends Activity {
   }
 
   private void showSettings() {
-    title("Preferences and security");
-    body.addView(button("My account and balances", () -> navigate("Accounts")));
-    body.addView(button("Financial safeguards and assumptions", () -> navigate("Safeguards")));
-    body.addView(button("Budget notifications and quiet hours", this::notificationForm));
-    body.addView(button("Email connections", () -> navigate("Email")));
-    body.addView(
-        button(
-            "Primary currency",
-            () ->
-                alert()
-                    .setTitle("Preferred currency")
-                    .setItems(
-                        new String[] {"RSD", "EUR"},
-                        (d, i) ->
-                            mutate(
-                                next -> {
-                                  currency = new String[] {"RSD", "EUR"}[i];
-                                  next.data.put("primaryCurrency", currency);
-                                }))
-                    .show()));
-    body.addView(
-        button(
-            "Automatic lock timeout",
-            () ->
-                alert()
-                    .setTitle("Lock after authentication")
-                    .setItems(
-                        new String[] {"1 minute", "2 minutes", "5 minutes"},
-                        (d, i) ->
-                            mutate(next -> next.data.put("lockMinutes", new int[] {1, 2, 5}[i])))
-                    .show()));
-    body.addView(button("Create encrypted backup", () -> document(BACKUP)));
-    body.addView(button("Restore encrypted backup", () -> document(RESTORE)));
+    if (page.equals("Settings")) {
+      title("Make Noēsis yours");
+      settingsTile(
+          "✦",
+          "Connections & discovery",
+          "AI reports, Gmail and discovered accounts",
+          "SettingsConnections");
+      settingsTile(
+          "◈", "Money & budgets", "Accounts, currency and spending limits", "SettingsMoney");
+      settingsTile(
+          "◇", "Privacy & backups", "App lock, encrypted backups and recovery", "SettingsPrivacy");
+      settingsTile(
+          "☷", "History & data", "Categories, audit trail and data controls", "SettingsData");
+      body.addView(text("Noēsis Finance 0.5.0 · debug evaluation", 12, muted));
+      return;
+    }
+    if (page.equals("SettingsConnections")) {
+      title("Connections & discovery");
+      body.addView(button("Private AI report", () -> navigate("Email")));
+      body.addView(button("Discover and approve accounts", this::accountForm));
+      body.addView(
+          text(
+              "AI discovery runs on the 1st. The private report is refreshed after unlock. Dates"
+                  + " come from each document.",
+              14,
+              muted));
+      return;
+    }
+    if (page.equals("SettingsMoney")) {
+      title("Money & budgets");
+      body.addView(button("My account and balances", () -> navigate("Accounts")));
+      body.addView(button("Financial safeguards and assumptions", () -> navigate("Safeguards")));
+      body.addView(button("Budget notifications and quiet hours", this::notificationForm));
+      body.addView(
+          button(
+              "Primary currency",
+              () ->
+                  alert()
+                      .setTitle("Preferred currency")
+                      .setItems(
+                          new String[] {"RSD", "EUR"},
+                          (d, i) ->
+                              mutate(
+                                  next -> {
+                                    currency = new String[] {"RSD", "EUR"}[i];
+                                    next.data.put("primaryCurrency", currency);
+                                  }))
+                      .show()));
+      return;
+    }
+    if (page.equals("SettingsPrivacy")) {
+      title("Privacy & backups");
+      body.addView(
+          button(
+              "Automatic lock timeout",
+              () ->
+                  alert()
+                      .setTitle("Lock after authentication")
+                      .setItems(
+                          new String[] {"1 minute", "2 minutes", "5 minutes"},
+                          (d, i) ->
+                              mutate(next -> next.data.put("lockMinutes", new int[] {1, 2, 5}[i])))
+                      .show()));
+      body.addView(button("Create encrypted backup", () -> document(BACKUP)));
+      body.addView(button("Restore encrypted backup", () -> document(RESTORE)));
+      body.addView(button("Lock now", this::lock));
+      return;
+    }
+    title("History & data");
     body.addView(button("Review learned categories", this::rulesForm));
     body.addView(button("View change history", this::history));
-    body.addView(button("Lock now", this::lock));
+    body.addView(button("Manual account setup (offline fallback)", this::manualAccountForm));
     body.addView(button("Delete all local financial data", this::deleteAll));
-    body.addView(
-        text(
-            "Noēsis Finance 0.3.0 · debug evaluation\n"
-                + "Independent Android app. No desktop or server connection.",
-            13,
-            muted));
+    body.addView(text("Changes stay on your device until you approve them.", 13, muted));
+  }
+
+  private void settingsTile(String icon, String label, String note, String destination) {
+    LinearLayout box = chartPanel(icon + "  " + label, note);
+    box.setMinimumHeight(dp(100));
+    box.setContentDescription(label + ". " + note);
+    box.setFocusable(true);
+    box.setClickable(true);
+    box.setOnClickListener(
+        v -> {
+          if (!busy) navigate(destination);
+        });
   }
 
   private void notificationForm() {
@@ -1795,7 +1889,7 @@ public class MainActivity extends Activity {
   private android.net.Uri cameraUri;
   private String mailRequestAccount = "";
   private boolean mailScanRequested;
-  private LocalDate scanFrom = LocalDate.now().withDayOfMonth(1), scanTo = LocalDate.now();
+  private LocalDate scanFrom = LocalDate.now().minusMonths(12), scanTo = LocalDate.now();
   private volatile boolean cancelDiscovery;
   private ProgressBar operationProgress;
 
@@ -1988,12 +2082,13 @@ public class MainActivity extends Activity {
     }
   }
 
-  private void showEmail() throws Exception {
+  private void showDirectEmail() throws Exception {
     title("Scour Email");
     body.addView(
         text("Receipts, statements and income documents, together for review.", 15, muted));
     body.addView(primary("Connect another Gmail account", () -> authorizeMail("", true)));
-    body.addView(button("Scan dates · " + scanFrom + " — " + scanTo, this::scanDates));
+    body.addView(
+        text("Dates are detected from each document. No scan period needs selecting.", 14, muted));
     JSONArray accounts = ledger.data.getJSONArray("mailAccounts");
     for (int i = 0; i < accounts.length(); i++) {
       JSONObject a = accounts.getJSONObject(i);
@@ -2011,8 +2106,8 @@ public class MainActivity extends Activity {
                   .setTitle(email)
                   .setItems(
                       new String[] {
-                        "Scan selected dates",
-                        "Scan since last success",
+                        "Scan now · automatic date coverage",
+                        "Check for new documents",
                         "Reauthorize",
                         "Disconnect and revoke"
                       },
@@ -2079,7 +2174,7 @@ public class MainActivity extends Activity {
     body.addView(button("Import a bank CSV instead", this::chooseImportAccount));
   }
 
-  private void scourEmail() {
+  private void directGmailScan() {
     if (!unlocked || busy) return;
     try {
       JSONArray accounts = ledger.data.getJSONArray("mailAccounts");
@@ -2102,52 +2197,412 @@ public class MainActivity extends Activity {
     }
   }
 
-  private void scanDates() {
-    alert()
-        .setTitle("Financial email date range")
-        .setItems(
-            new String[] {
-              "Current month", "Previous month", "Current year", "Last 12 months", "Custom dates"
-            },
-            (d, i) -> {
-              LocalDate today = LocalDate.now();
-              if (i == 4) {
-                LinearLayout box = form();
-                EditText start = input("Start YYYY-MM-DD", scanFrom.toString(), false),
-                    end = input("End YYYY-MM-DD", scanTo.toString(), false);
-                box.addView(start);
-                box.addView(end);
-                dialog(
-                    "Email dates",
-                    box,
-                    () -> {
-                      LocalDate a = LocalDate.parse(start.getText().toString()),
-                          b = LocalDate.parse(end.getText().toString());
-                      if (b.isBefore(a) || b.isAfter(today))
-                        throw new IllegalArgumentException(
-                            "Use a valid range ending no later than today");
-                      scanFrom = a;
-                      scanTo = b;
-                      render();
-                    });
-              } else {
-                scanFrom =
-                    i == 0
-                        ? today.withDayOfMonth(1)
-                        : i == 1
-                            ? YearMonth.now().minusMonths(1).atDay(1)
-                            : i == 2 ? today.withDayOfYear(1) : today.minusMonths(12);
-                scanTo = i == 1 ? YearMonth.now().minusMonths(1).atEndOfMonth() : today;
-                render();
+  private static final int PICK_AI_FEED = 24;
+
+  private void scourEmail() {
+    navigate("Email");
+    if (ledger.data.optString("aiFeedUri").isEmpty()) connectAiFeed();
+    else requestAiScan();
+  }
+
+  private void connectAiFeed() {
+    try {
+      Intent intent =
+          new Intent(Intent.ACTION_OPEN_DOCUMENT)
+              .setType("*/*")
+              .addCategory(Intent.CATEGORY_OPENABLE)
+              .addFlags(
+                  Intent.FLAG_GRANT_READ_URI_PERMISSION
+                      | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                      | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+      intent.putExtra(
+          Intent.EXTRA_MIME_TYPES,
+          new String[] {"application/json", "text/plain", "application/octet-stream"});
+      intent.putExtra(
+          Intent.EXTRA_TITLE, "Choose Noesis-Finance-Private-Feed.json in Google Drive");
+      picker = true;
+      startActivityForResult(intent, PICK_AI_FEED);
+    } catch (Exception ex) {
+      picker = false;
+      error(
+          new IOException(
+              "Open Google Drive on this phone to connect your private Noēsis report."));
+    }
+  }
+
+  private void refreshAiFeed(android.net.Uri selected, boolean showResult) {
+    if (!unlocked || ledger == null || busy) return;
+    String uri = selected == null ? ledger.data.optString("aiFeedUri") : selected.toString();
+    if (uri.isEmpty()) return;
+    long epoch = sessionEpoch;
+    JSONObject previous = ledger.data.optJSONObject("aiFeed");
+    setWorking(true, "Reading your private AI report…");
+    worker.execute(
+        () -> {
+          try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (InputStream input =
+                getContentResolver().openInputStream(android.net.Uri.parse(uri))) {
+              if (input == null) throw new IOException("Report is unavailable");
+              byte[] buffer = new byte[8192];
+              int count;
+              while ((count = input.read(buffer)) != -1) {
+                if (bytes.size() + count > 1_000_000)
+                  throw new IOException("AI report exceeds review limits");
+                bytes.write(buffer, 0, count);
               }
-            })
-        .show();
+            }
+            JSONObject feed =
+                ReviewFeed.merge(
+                    previous,
+                    ReviewFeed.parse(new String(bytes.toByteArray(), StandardCharsets.UTF_8)));
+            runOnUiThread(
+                () -> {
+                  setWorking(false, "");
+                  if (!unlocked || epoch != sessionEpoch) return;
+                  mutate(next -> next.data.put("aiFeed", feed).put("aiFeedUri", uri));
+                  if (showResult) navigate("Email");
+                });
+          } catch (Exception ex) {
+            runOnUiThread(
+                () -> {
+                  setWorking(false, "");
+                  if (unlocked && epoch == sessionEpoch && showResult)
+                    error(
+                        new IOException(
+                            "The report could not be refreshed. Existing records are preserved."
+                                + " Reconnect the private Drive file or try again online. "
+                                + safeMessage(ex)));
+                });
+          }
+        });
+  }
+
+  private JSONObject readAiReport(android.net.Uri uri) throws Exception {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (InputStream input = getContentResolver().openInputStream(uri)) {
+      if (input == null) throw new IOException("Report unavailable");
+      byte[] buffer = new byte[8192];
+      int count;
+      while ((count = input.read(buffer)) != -1) {
+        if (bytes.size() + count > 1_000_000) throw new IOException("Report exceeds review limits");
+        bytes.write(buffer, 0, count);
+      }
+    }
+    return ReviewFeed.parse(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+  }
+
+  private void requestAiScan() {
+    if (!unlocked || busy) return;
+    String source = ledger.data.optString("aiFeedUri");
+    if (source.isEmpty()) {
+      connectAiFeed();
+      return;
+    }
+    long epoch = sessionEpoch;
+    android.net.Uri uri = android.net.Uri.parse(source);
+    setWorking(true, "Requesting an AI email scan…");
+    worker.execute(
+        () -> {
+          try {
+            JSONObject report = readAiReport(uri);
+            JSONObject request = report.optJSONObject("scanRequest");
+            if (request != null && "pending".equals(request.optString("status")))
+              throw new IOException("A scan is already waiting for the next hourly AI check.");
+            String id = UUID.randomUUID().toString();
+            // Re-read immediately before replacing the report; never edit account/payment
+            // proposals.
+            report = readAiReport(uri);
+            report.put(
+                "scanRequest",
+                new JSONObject()
+                    .put("id", id)
+                    .put("requestedAt", Instant.now().toString())
+                    .put("status", "pending"));
+            try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+              if (out == null) throw new IOException("Choose an editable Drive report");
+              out.write(report.toString().getBytes(StandardCharsets.UTF_8));
+              out.flush();
+            }
+            JSONObject verified = readAiReport(uri);
+            if (!id.equals(verified.getJSONObject("scanRequest").getString("id")))
+              throw new IOException(
+                  "Report changed during the request. Refresh before trying again.");
+            runOnUiThread(
+                () -> {
+                  setWorking(false, "");
+                  if (!unlocked || epoch != sessionEpoch) return;
+                  mutate(next -> next.data.put("aiFeed", verified));
+                  navigate("Email");
+                });
+          } catch (Exception ex) {
+            runOnUiThread(
+                () -> {
+                  setWorking(false, "");
+                  if (unlocked && epoch == sessionEpoch)
+                    error(
+                        new IOException(
+                            "Scan request was not confirmed. "
+                                + safeMessage(ex)
+                                + " Your approved ledger is unchanged."));
+                });
+          }
+        });
+  }
+
+  private void showEmail() throws Exception {
+    title("Your AI inbox");
+    JSONObject feed = ledger.data.optJSONObject("aiFeed");
+    card(
+        "MONTHLY DISCOVERY",
+        feed == null ? "Connect your private report" : "Ready to review",
+        feed == null
+            ? "AI finds accounts, balances, spending and income. You approve the results."
+            : "Report generated "
+                + feed.optString("generatedAt")
+                + " · dates detected from documents");
+    body.addView(
+        primary(
+            feed == null ? "Connect private Drive report" : "Scour emails · request AI scan",
+            feed == null ? this::connectAiFeed : this::requestAiScan));
+    if (feed != null) body.addView(button("Refresh results", () -> refreshAiFeed(null, true)));
+    body.addView(
+        text(
+            "Automatic discovery runs on the 1st. Manual requests are checked hourly by your AI"
+                + " task. Results refresh here after unlock; dates come from documents.",
+            14,
+            muted));
+    if (feed != null
+        && feed.optJSONObject("scanRequest") != null
+        && "pending".equals(feed.optJSONObject("scanRequest").optString("status")))
+      body.addView(text("AI scan requested · waiting for the next hourly check", 14, tokens.blue));
+    if (feed != null) {
+      body.addView(
+          text(
+              "A statement opening balance is a historical baseline, not a current bank balance."
+                  + " Review source coverage before relying on totals.",
+              13,
+              muted));
+      JSONArray notes = feed.optJSONArray("notes");
+      if (notes != null && notes.length() > 0)
+        body.addView(
+            button(
+                "What AI checked & what is missing",
+                () -> {
+                  try {
+                    alert()
+                        .setTitle("Report coverage")
+                        .setMessage(notes.join("\n\n"))
+                        .setPositiveButton("Close", null)
+                        .show();
+                  } catch (Exception ex) {
+                    error(ex);
+                  }
+                }));
+      title("Accounts to approve");
+      accountProposals(feed);
+      title("Spending & income to review");
+      JSONArray transactions = feed.getJSONArray("transactions");
+      body.addView(
+          button(
+              "Review clear payments together",
+              () -> {
+                try {
+                  ReviewFeed.Batch batch = ReviewFeed.prepareBatch(ledger, transactions);
+                  if (batch.approved == 0)
+                    throw new IllegalArgumentException(
+                        "Approve or link the account first. Uncertain or similar payments stay in"
+                            + " review.");
+                  alert()
+                      .setTitle("Approve " + batch.approved + " payments?")
+                      .setMessage(
+                          "Only source-supported, settled payments for approved accounts will be"
+                              + " added. "
+                              + batch.held
+                              + " items remain held for review. You can inspect individual entries"
+                              + " below. Existing entries are preserved.")
+                      .setNegativeButton("Keep reviewing", null)
+                      .setPositiveButton(
+                          "Approve payments",
+                          (d, w) -> {
+                            try {
+                              commit(batch.candidate);
+                            } catch (Exception ex) {
+                              error(ex);
+                            }
+                          })
+                      .show();
+                } catch (Exception ex) {
+                  error(ex);
+                }
+              }));
+      int shown = 0;
+      for (int i = 0; i < transactions.length() && shown < 50; i++) {
+        JSONObject t = transactions.getJSONObject(i);
+        if (ledger.hasSource("ai-feed:" + t.getString("id"))) continue;
+        shown++;
+        card(
+            t.getString("merchant"),
+            t.isNull("amountMinor")
+                ? "Amount needs review"
+                : Money.format(t.getLong("amountMinor"), t.getString("currency")),
+            t.optString("type")
+                + " · "
+                + (t.isNull("date") ? "Date unresolved" : t.getString("date")));
+        tapCard(() -> reviewFeedTransaction(t));
+      }
+      if (shown == 0) body.addView(text("No new payments waiting for approval.", 14, muted));
+    }
+    body.addView(button("Reconnect report", this::connectAiFeed));
+    body.addView(button("Direct Gmail scan (advanced connection)", this::directGmailScan));
+  }
+
+  private void accountForm() {
+    try {
+      navigate("Email");
+      if (ledger.data.optJSONObject("aiFeed") == null) connectAiFeed();
+    } catch (Exception ex) {
+      error(ex);
+    }
+  }
+
+  private void accountProposals(JSONObject feed) throws Exception {
+    JSONArray accounts = feed.getJSONArray("accounts");
+    int count = 0;
+    for (int i = 0; i < accounts.length(); i++) {
+      JSONObject a = accounts.getJSONObject(i);
+      if (ReviewFeed.accountFor(ledger, a.getString("id")) != null) continue;
+      count++;
+      card(
+          a.getString("name"),
+          a.isNull("openingMinor")
+              ? "Opening balance not found"
+              : Money.format(a.getLong("openingMinor"), a.getString("currency")),
+          a.isNull("openingDate")
+              ? "Statement date needs review"
+              : "Opening balance before " + a.getString("openingDate"));
+      tapCard(() -> reviewFeedAccount(a));
+    }
+    if (count == 0) body.addView(text("No new accounts waiting for approval.", 14, muted));
+  }
+
+  private String reportEvidence(JSONObject proposal) throws Exception {
+    StringBuilder result = new StringBuilder();
+    JSONArray sources = proposal.getJSONArray("sources"),
+        issues = proposal.getJSONArray("uncertainties");
+    for (int i = 0; i < sources.length(); i++)
+      result.append("• ").append(sources.getJSONObject(i).getString("summary")).append("\n");
+    for (int i = 0; i < issues.length(); i++)
+      result.append("Review: ").append(issues.getString(i)).append("\n");
+    return result.toString();
+  }
+
+  private void reviewFeedAccount(JSONObject proposal) {
+    try {
+      AlertDialog.Builder review =
+          alert()
+              .setTitle("Approve discovered account?")
+              .setMessage(
+                  proposal.getString("name")
+                      + "\n"
+                      + (proposal.isNull("openingMinor")
+                          ? "Opening balance unknown"
+                          : Money.format(
+                              proposal.getLong("openingMinor"), proposal.getString("currency")))
+                      + "\n"
+                      + (proposal.isNull("openingDate")
+                          ? "Date unresolved"
+                          : proposal.getString("openingDate"))
+                      + "\n\n"
+                      + reportEvidence(proposal))
+              .setNegativeButton("Later", null)
+              .setPositiveButton(
+                  "Approve account",
+                  (d, w) -> {
+                    try {
+                      commit(ReviewFeed.approveAccount(ledger, proposal));
+                    } catch (Exception ex) {
+                      error(ex);
+                    }
+                  });
+      if (!currentAccounts().isEmpty())
+        review.setNeutralButton(
+            "Link existing",
+            (d, w) -> {
+              try {
+                List<JSONObject> accounts = currentAccounts();
+                alert()
+                    .setTitle("Link account · keep existing opening balance")
+                    .setItems(
+                        accountNames(accounts),
+                        (dialog, index) -> {
+                          try {
+                            commit(
+                                ReviewFeed.linkAccount(
+                                    ledger, proposal, accounts.get(index).getString("id")));
+                          } catch (Exception ex) {
+                            error(ex);
+                          }
+                        })
+                    .show();
+              } catch (Exception ex) {
+                error(ex);
+              }
+            });
+      review.show();
+    } catch (Exception ex) {
+      error(ex);
+    }
+  }
+
+  private void reviewFeedTransaction(JSONObject proposal) {
+    try {
+      alert()
+          .setTitle("Approve recorded payment?")
+          .setMessage(
+              proposal.getString("merchant")
+                  + "\n"
+                  + proposal.getString("type")
+                  + "\n"
+                  + (proposal.isNull("amountMinor")
+                      ? "Amount unresolved"
+                      : Money.format(
+                          proposal.getLong("amountMinor"), proposal.getString("currency")))
+                  + "\n"
+                  + (proposal.isNull("date") ? "Date unresolved" : proposal.getString("date"))
+                  + "\n\n"
+                  + reportEvidence(proposal))
+          .setNegativeButton("Later", null)
+          .setPositiveButton(
+              "Approve payment",
+              (d, w) -> {
+                try {
+                  commit(ReviewFeed.approveTransaction(ledger, proposal));
+                } catch (Exception ex) {
+                  error(ex);
+                }
+              })
+          .show();
+    } catch (Exception ex) {
+      error(ex);
+    }
   }
 
   private void authorizeMail(String account, boolean scan) {
     if (!unlocked || busy) return;
     mailRequestAccount = account;
     mailScanRequested = scan;
+    scanTo = LocalDate.now();
+    scanFrom = scanTo.minusMonths(12);
+    try {
+      JSONArray all = ledger.data.getJSONArray("mailAccounts");
+      for (int i = 0; i < all.length(); i++)
+        if (account.equals(all.getJSONObject(i).optString("email"))) {
+          String since = all.getJSONObject(i).optString("lastScannedTo");
+          if (!since.isEmpty()) scanFrom = LocalDate.parse(since).minusDays(7);
+        }
+    } catch (Exception ignored) {
+    }
     authenticating = true;
     long epoch = sessionEpoch;
     com.google.android.gms.auth.api.identity.AuthorizationRequest.Builder request =
@@ -2488,7 +2943,7 @@ public class MainActivity extends Activity {
         .show();
   }
 
-  private void accountForm() {
+  private void manualAccountForm() {
     LinearLayout box = form();
     EditText name = input("Account name", "", false),
         opening = input("Opening balance", "", true),
@@ -2916,6 +3371,26 @@ public class MainActivity extends Activity {
   }
 
   private void handleDocument(int request, android.net.Uri uri) {
+    if (request == PICK_AI_FEED) {
+      try {
+        try {
+          getContentResolver()
+              .takePersistableUriPermission(
+                  uri,
+                  Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (SecurityException ex) {
+          getContentResolver()
+              .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        refreshAiFeed(uri, true);
+      } catch (Exception ex) {
+        error(
+            new IOException(
+                "This file provider cannot keep a connection. Choose the private report from Google"
+                    + " Drive."));
+      }
+      return;
+    }
     if (request == PICK_RECEIPT) {
       scanImage(uri);
       return;

@@ -1,4 +1,6 @@
-# Gmail / Scour Email setup
+# Advanced direct Gmail setup
+
+Version 0.5 normally uses the private AI Drive report through Android document access; these developer steps are only for the advanced direct Gmail adapter. See AI_FEED.md.
 
 Status: native authorization and discovery code exists in 0.4.0; no live mailbox has been connected or scanned during development. You confirmed that no Google Cloud project exists yet. The following setup is required. Do not send Google passwords, client secrets or tokens to the developer.
 

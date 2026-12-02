@@ -1,4 +1,4 @@
-# Architecture — 0.4.0
+# Architecture — 0.5.0
 
 Native Java, API 26+, application ID `com.noesis.finance`. The existing native implementation is retained. Production dependencies now include Google Play services authorization, bundled ML Kit Latin text recognition, AndroidX Core and ExifInterface. No backend or desktop synchronization belongs to the current programme.
 
@@ -38,3 +38,7 @@ Tests use synthetic records, isolated storage/key namespaces and in-memory UI fi
 DashboardData derives exact six-month income/net-spending series, payer-based income sources, category totals and actual savings/allocations from the existing ledger. FinanceChart renders native Canvas bars and rings; only pixel ratios use floating point. Text legends and accessibility descriptions retain exact minor-unit values. Refund-negative categories are listed outside positive ring shares. Monthly cash flow is explicitly distinct from actual savings. FingerprintView is a retry affordance; the existing system prompt performs authentication automatically on entry, with device-credential fallback and no custom biometric collection. Cancelling does not trigger a prompt loop.
 
 The normal Gmail flow opens native consent directly, remembers independently authorized accounts and starts a reviewed scan. Provider registration is still required; removing setup instructions does not create or bypass authorization. The user chose daily chat reports separately; no OpenAI API credential, scheduled ChatGPT worker or chat-to-ledger synchronization is present in the Android app.
+
+## 0.5 discovery bridge
+
+ReviewFeed validates bounded untrusted proposal JSON, source IDs, exact integer money, currencies, dates and evidence. It builds reviewed candidates, links existing accounts without overwriting balances, preserves unresolved items and rejects immutable-source changes. DocumentDates selects printed receipt dates rather than search periods. MainActivity reads/writes a user-selected document through the Android Storage Access Framework; manual scanRequest is a separate lifecycle from canonical transaction approval. The companion AI automation owns monthly/on-request discovery and private-file updates. The hourly checker does not mean hourly Gmail access. No OpenAI secret or private feed ID is bundled. See AI_FEED.md for limits and concurrency/recovery boundaries.

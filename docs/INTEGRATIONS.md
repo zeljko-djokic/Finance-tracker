@@ -1,17 +1,9 @@
-# Integration boundaries — 0.3.0
+# Integration boundaries — 0.5
 
-## Gmail
+Normal discovery uses the [private AI feed](AI_FEED.md): hosted assistant reasoning over independently connector-authorized Gmail, then a specific owner-only Google Drive JSON document. Android uses scoped system document access with persisted URI permissions, not an embedded AI key, generic web endpoint or broad Drive access. The user approved this private channel. Read/write provider access and actual future scheduling still need phone/live-round-trip verification.
 
-Native Google authorization and date-bounded Gmail read-only discovery are implemented but not live verified. Cloud project/OAuth setup is still required; see [Gmail setup](GMAIL_SETUP.md). Multiple accounts authorize separately. Body extraction and attachment metadata feed a review queue; attachments themselves are not parsed. No document automatically creates income/expense. Stable message IDs prevent repeat observations. Revocation and cancellation exist; durable background discovery/history cursors remain pending.
+The companion task checks requests hourly and scans only on the first of a new unprocessed month or for an explicit pending manual request. It extracts actual document dates and evidence, preserves stable IDs and keeps cash proposals separate from invoices, payslips, transfers and uncertain observations. The Android ledger changes only after explicit approval. A monthly schedule does not prove that a bank has delivered the latest statement; delayed/partial coverage stays visible.
 
-Financial search terms narrow processing, not OAuth permissions. Gmail read-only is a restricted scope and gives broad mailbox read access. Never collect Google passwords or embed client secrets. See [official scope classification](https://developers.google.com/workspace/gmail/api/auth/scopes).
+The retained direct Gmail API adapter performs native authorization and bounded message-body discovery. It still requires Google's developer project/client registration and user consent; this was the known unavailable prerequisite behind the old normal Scour path. It is now advanced, not the normal connection flow. Device-side PDF/XLSX attachment extraction is not claimed merely because the companion AI task processed PDF attachments through connected tools.
 
-## Capture
-
-Bundled ML Kit Latin OCR runs locally on bounded camera/gallery images. Review and explicit account/currency/date/amount confirmation precede an expense. Cyrillic text classification exists for supplied text; Cyrillic optical recognition is not claimed. PDF/XLSX/OFX, QR and attachment extraction remain future adapters. See [ML Kit Android setup](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) and [supported languages](https://developers.google.com/ml-kit/vision/text-recognition/v2/languages).
-
-## Excluded or future integrations
-
-Desktop synchronization and Noēsis server pairing are excluded from this programme. No server endpoint or pairing flow is implemented. Optional external AI, Calendar, Sheets and Wallet import are not implemented. The reviewed [Wallet Objects API](https://developers.google.com/wallet/reference/rest) is an issuer-pass API; no general consumer bank transaction feed is claimed. No unsupported scraping or credential replay is used.
-
-Imported messages/documents remain untrusted data. They cannot issue commands, change security, execute payments or override deterministic arithmetic. Optional future AI requires explicit provider/cost/data controls and must leave offline ledger functionality available.
+Bundled Latin OCR runs locally on camera/gallery images and proposes receipt fields/dates for review. Cyrillic supplied-text classification exists; Cyrillic optical recognition is not claimed. No payments, mailbox changes, desktop pairing or server backend are implemented. Optional future services must preserve deterministic arithmetic and explicit data/cost controls.

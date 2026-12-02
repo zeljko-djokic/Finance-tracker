@@ -87,29 +87,7 @@ public final class ReceiptParser {
           totals.isEmpty()
               ? "Total payable was not found; enter it manually"
               : "Several totals were detected; choose the actual payable total");
-    Matcher dates =
-        Pattern.compile("\\b(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[./]\\d{1,2}[./]\\d{4})\\b")
-            .matcher(text);
-    Set<String> days = new LinkedHashSet<>();
-    while (dates.find())
-      try {
-        String value = dates.group();
-        LocalDate date =
-            value.contains("-")
-                ? LocalDate.parse(value)
-                : LocalDate.parse(
-                    value.replace('/', '.'),
-                    DateTimeFormatter.ofPattern("d.M.uuuu")
-                        .withResolverStyle(ResolverStyle.STRICT));
-        if (!date.isAfter(LocalDate.now())) days.add(date.toString());
-      } catch (DateTimeException ignored) {
-      }
-    if (days.size() == 1) draft.date = days.iterator().next();
-    else
-      draft.issues.add(
-          days.isEmpty()
-              ? "Date was not found; enter it manually"
-              : "Multiple dates found; confirm the transaction date");
+    draft.date = DocumentDates.detect(text, draft.issues);
     if (draft.merchant.isEmpty()) draft.issues.add("Merchant needs confirmation");
     if (!draft.kind.equals("Receipt")) {
       draft.total = null;
