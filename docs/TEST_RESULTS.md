@@ -10,7 +10,7 @@
 | Dashboard model checks | Exact currency/period separation, additional payer income, transfer exclusion, refund-negative spending and savings/goal allocation versus cash flow |
 | Signature | Valid v2 signature; same local debug certificate as previous APK |
 | APK SHA-256 | 63a02370087ae6db73dbf0d2ba21e69324f238375e69cde91e86406f09b2c313 |
-| Hosted CI | 0.4.0 pending publication/verification |
+| Hosted CI | Success for f511741; run 46855077071; APK/reports uploaded |
 | Daily report | Automation daily-financial-email-report created ACTIVE for 09:00; no real mailbox read during development |
 | Positive secure-phone authentication | Not executed: no authorized secure phone available |
 | Live Android Gmail authorization | Not executed: provider configuration still missing |

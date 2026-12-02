@@ -19,8 +19,10 @@ Local Build.ps1 -Offline succeeds; 64 JVM tests pass (including exact chart curr
 
 ## Continuity and limits
 
-Existing repository: https://github.com/zeljko-djokic/Finance-tracker ; branch feature/noesis-android. Prior published documentation checkpoint 92f300e, prior 0.3 implementation 8bf80a5 with successful hosted run 46850212735. 0.4 publication/hosted validation pending at this checkpoint.
+Existing repository: https://github.com/zeljko-djokic/Finance-tracker ; branch feature/noesis-android. Prior published documentation checkpoint 92f300e, prior 0.3 implementation 8bf80a5 with successful hosted run 46850212735. 0.4 implementation f5117414e6363628ad93abce816ee1b1e0f44af4 is published. Hosted validation succeeded: https://github.com/zeljko-djokic/Finance-tracker/actions/runs/46855077071 . Local JVM tests, lint, app/test APK assembly and the hosted job passed; CI does not execute the connected-device tests.
 
 The user has not configured a Cloud project/Android OAuth client. Direct Gmail flow is implemented but live authorization remains unverified; removing the instructions cannot substitute for provider configuration. docs/GMAIL_SETUP.md retains developer setup details outside the normal user flow. Chat reports cover only accounts available to that connector, not every account on a phone. No personal finance data/mail was accessed during development.
 
 Remaining scope is in NEXT_STEPS.md and docs/ROADMAP.md: attachment extraction, durable discovery, broader import/reconciliation, secure phone/lifecycle testing and later programme phases. Desktop/server synchronization remains excluded. This is a debug milestone, not a production/95%-automation claim.
+
+Delivered locally signed APK: C:\Noesis\Finance\releases\Noesis-Finance-v0.4.0-debug.apk, also in task outputs/releases. SHA-256 63a02370087ae6db73dbf0d2ba21e69324f238375e69cde91e86406f09b2c313; 47,261,406 bytes; same local certificate; versionCode 4, minSdk 26, target 35. Synthetic previews and validation evidence are in task outputs/previews/v0.4.0 and outputs/validation/v0.4.0.
