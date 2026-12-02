@@ -16,7 +16,7 @@ Settings now has four grouped sections, Back navigation, cleaner headers and no 
 
 Build.ps1 -Offline succeeds; 74 JVM tests pass (64 previous plus 10 feed/date/approval tests), lint reports No issues found. Local private-report parser validation succeeded without applying user records. A full 12-test device run passed before final refinements; the final rebuilt suite passed all 13 in 135.855 seconds, including real synthetic content-provider read/request-write, isolated encrypted cache and approval-screen checks. Layouts cover 11 screens, three widths and both themes, with enlarged text. Authorized device remains API 30 Android TV; successful secure-phone biometric unlock and live Drive provider consent/cache behavior remain unverified.
 
-Hosted 0.5 source publication and CI are pending at this checkpoint. Prior source bb003c6 / implementation f511741 retains successful 0.4 hosted run 46855077071. Never substitute prior checks for unexecuted current-version checks.
+Implementation 11b308b8d17c2e11a5df26f4e0edec02f1443509 is published on feature/noesis-android. Hosted CI succeeded: https://github.com/zeljko-djokic/Finance-tracker/actions/runs/46933673750 . APK and validation artifacts were uploaded. Prior source bb003c6 / implementation f511741 retains successful 0.4 hosted run 46855077071. Never substitute prior checks for unexecuted current-version checks.
 
 ## Remaining limits and exact continuation
 

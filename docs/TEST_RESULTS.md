@@ -16,7 +16,7 @@
 | Private feed provisioning | Created in user-selected Drive; owner-only metadata and complete uploaded-byte readback verified; no canonical financial entries applied |
 | Monthly/on-request AI task | Configured ACTIVE; checks hourly, scans only when monthly/manual work is due; future execution not yet observed |
 | Live secure-phone / Drive consent / cloud request round trip | Not executed; required before relying on the system |
-| Hosted 0.5 CI | Pending publication/verification |
+| Hosted 0.5 CI | Success for 11b308b; run 46933673750; APK/reports uploaded |
 
 Actual authorized financial source processing and private report validation are separate from synthetic automated tests. Source documents, personal values and private feed/account identifiers are outside Git. Native UI injection and isolated non-authenticated test keys on a TV do not prove successful production biometric authentication. Existing installed user data was not cleared.
 
