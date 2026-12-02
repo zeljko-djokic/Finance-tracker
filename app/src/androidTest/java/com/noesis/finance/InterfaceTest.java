@@ -73,8 +73,8 @@ public class InterfaceTest {
             render(root, new File(activity.getCacheDir(), "synthetic-overview.png"));
             ViewGroup navigation =
                 (ViewGroup) ((ViewGroup) root).getChildAt(((ViewGroup) root).getChildCount() - 1);
-            assertEquals(5, navigation.getChildCount());
-            for (int i = 0; i < 5; i++)
+            assertEquals(4, navigation.getChildCount());
+            for (int i = 0; i < 4; i++)
               assertTrue(navigation.getChildAt(i).getRight() <= root.getWidth());
             android.content.res.Configuration original =
                 new android.content.res.Configuration(activity.getResources().getConfiguration());
@@ -99,7 +99,8 @@ public class InterfaceTest {
             call(activity, "lock");
             assertEquals(false, field(activity, "unlocked"));
             assertNull(field(activity, "ledger"));
-            assertTrue(contains((View) field(activity, "root"), "Unlock"));
+            assertTrue(hasScanner((View) field(activity, "root")));
+            assertFalse(contains((View) field(activity, "root"), "Unlock"));
           } catch (Throwable ex) {
             failure[0] = ex;
           } finally {
@@ -117,6 +118,14 @@ public class InterfaceTest {
       for (int i = 0; i < group.getChildCount(); i++)
         if (contains(group.getChildAt(i), text)) return true;
     }
+    return false;
+  }
+
+  private boolean hasScanner(View view) {
+    if (view instanceof FingerprintView) return true;
+    if (view instanceof ViewGroup)
+      for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++)
+        if (hasScanner(((ViewGroup) view).getChildAt(i))) return true;
     return false;
   }
 

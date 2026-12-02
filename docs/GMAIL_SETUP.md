@@ -1,6 +1,6 @@
 # Gmail / Scour Email setup
 
-Status: native authorization and discovery code exists in 0.3.0; no live mailbox has been connected or scanned during development. You confirmed that no Google Cloud project exists yet. The following setup is required. Do not send Google passwords, client secrets or tokens to the developer.
+Status: native authorization and discovery code exists in 0.4.0; no live mailbox has been connected or scanned during development. You confirmed that no Google Cloud project exists yet. The following setup is required. Do not send Google passwords, client secrets or tokens to the developer.
 
 ## Google Cloud configuration
 
@@ -21,8 +21,8 @@ This public certificate fingerprint is not a private signing key. It matches the
 ## On the Android device
 
 1. Install the locally signed APK on a secure test phone with Google Play services and internet access.
-2. Open Scour Email. After Cloud setup, mark setup complete; this only advances setup UI and does not claim a connection.
-3. Choose Connect Gmail, select the intended account and complete Google's consent UI. The app verifies the Gmail profile before storing a connected account record. Repeat separately for another account.
+2. Tap Scour Email. The app opens Google authorization directly; there is no setup-complete checkbox or instruction screen.
+3. Select the intended account and complete Google's consent UI. Connection then starts the selected-date scan. The app verifies the Gmail profile before storing a connected account record. Repeat separately for another account.
 4. Choose a small date range and start discovery. Inspect the evidence queue and account status. Cancel must preserve existing ledger records; reconnect if consent/token access expires.
 5. Review a synthetic receipt proposal and confirm account/date/currency/amount before posting. Repeat the range and verify that stable message IDs prevent duplicate observations. Revoke access through the app and Google account controls when finished.
 
@@ -37,3 +37,7 @@ It does **not** yet parse PDF/image/XLSX attachment contents, maintain Gmail his
 ## If connection fails
 
 Verify the active Cloud project, enabled API, exact package/SHA-1, configured test-user address and requested scope. Confirm Google Play services availability and network access. A provider error must remain an error; never manually mark an account connected to hide it. If testing cannot proceed, keep manual capture/CSV workflows available and record the provider error without tokens or message contents.
+
+## Daily chat reports
+
+The user chose a separate daily report in this chat. A daily 09:00 Europe/Belgrade financial-email report was scheduled through the app automation tools. It uses only Gmail accounts actually authorized through that connector, not all accounts registered on an Android phone. It does not write to or synchronize with the Android ledger. Android Gmail consent and developer OAuth registration remain separate. No OpenAI key or background ChatGPT client was added to the APK.

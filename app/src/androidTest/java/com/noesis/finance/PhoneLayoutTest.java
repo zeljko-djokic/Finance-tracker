@@ -118,7 +118,7 @@ public class PhoneLayoutTest {
             for (boolean dark : new boolean[] {false, true})
               for (int width : new int[] {360, 390, 412})
                 for (String page :
-                    new String[] {"Home", "Accounts", "Spending", "Goals", "Noēsis"}) {
+                    new String[] {"Home", "Accounts", "Spending", "Goals", "Noēsis", "Email"}) {
                   Configuration config = new Configuration(original);
                   config.uiMode =
                       (config.uiMode & ~Configuration.UI_MODE_NIGHT_MASK)
@@ -146,17 +146,35 @@ public class PhoneLayoutTest {
                   ViewGroup nav =
                       (ViewGroup)
                           ((ViewGroup) root).getChildAt(((ViewGroup) root).getChildCount() - 1);
-                  assertEquals(5, nav.getChildCount());
-                  for (int i = 0; i < 5; i++) {
+                  assertEquals(4, nav.getChildCount());
+                  assertFalse(contains(nav, "Accounts"));
+                  for (int i = 0; i < 4; i++) {
                     View item = nav.getChildAt(i);
                     assertTrue(item.getMeasuredHeight() >= 48 * density - 1);
                     assertTrue(item.getRight() <= root.getWidth());
+                  }
+                  if (page.equals("Home")) {
+                    View scour = find(root, "✦  Scour Email"),
+                        scan = find(root, "▣  Scan Bill"),
+                        add = find(root, "＋  Add Bill");
+                    assertNotNull(scour);
+                    assertNotNull(scan);
+                    assertNotNull(add);
+                    assertEquals(scour.getWidth(), scan.getWidth());
+                    assertEquals(scan.getWidth(), add.getWidth());
+                    assertEquals(scour.getHeight(), scan.getHeight());
+                    assertEquals(scan.getHeight(), add.getHeight());
+                  }
+                  if (page.equals("Email")) {
+                    assertFalse(contains(root, "Google setup instructions"));
+                    assertFalse(contains(root, "I completed Google Cloud setup"));
+                    assertTrue(contains(root, "Connect another Gmail account"));
                   }
                   if (width == 360) {
                     File file =
                         new File(
                             activity.getCacheDir(),
-                            "v030-"
+                            "v040-"
                                 + page.replace("ē", "e")
                                 + "-"
                                 + (dark ? "dark" : "light")
@@ -167,6 +185,25 @@ public class PhoneLayoutTest {
                       bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
                     }
                     bitmap.recycle();
+                    if (page.equals("Home")) {
+                      ScrollView scroll = (ScrollView) root.findViewById(android.R.id.content);
+                      for (int c = 0; c < ((ViewGroup) root).getChildCount(); c++)
+                        if (((ViewGroup) root).getChildAt(c) instanceof ScrollView)
+                          scroll = (ScrollView) ((ViewGroup) root).getChildAt(c);
+                      assertNotNull(scroll);
+                      scroll.scrollTo(0, Math.round(650 * density));
+                      bitmap = Bitmap.createBitmap(pixels, height, Bitmap.Config.ARGB_8888);
+                      root.draw(new Canvas(bitmap));
+                      try (OutputStream out =
+                          new FileOutputStream(
+                              new File(
+                                  activity.getCacheDir(),
+                                  "v040-Home-charts-" + (dark ? "dark" : "light") + ".png"))) {
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+                      }
+                      bitmap.recycle();
+                      scroll.scrollTo(0, 0);
+                    }
                   }
                 }
           } catch (Throwable ex) {
@@ -190,5 +227,16 @@ public class PhoneLayoutTest {
         if (contains(group.getChildAt(i), text)) return true;
     }
     return false;
+  }
+
+  private View find(View view, String value) {
+    if (view instanceof TextView && ((TextView) view).getText().toString().equals(value))
+      return view;
+    if (view instanceof ViewGroup)
+      for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) {
+        View found = find(((ViewGroup) view).getChildAt(i), value);
+        if (found != null) return found;
+      }
+    return null;
   }
 }

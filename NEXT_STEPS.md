@@ -1,5 +1,9 @@
 # Exact next steps
 
+## Current UI and daily reporting
+
+The current app has four tabs, equal capture actions, automatic system authentication and native exact-data charts. Preserve this user revision. Daily reporting is scheduled separately in this chat and must not be presented as automatic Android ledger synchronization.
+
 ## Required external setup
 
 1. Follow docs/GMAIL_SETUP.md to create the Google Cloud project, enable Gmail API, configure testing/test users and register the Android package plus the delivered local certificate SHA-1. Do not send passwords/client secrets/tokens. Setup has not been completed or live verified by the developer.

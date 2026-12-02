@@ -1,10 +1,13 @@
 # Noēsis Finance
 
-Native Android personal finance application, RSD/EUR, API 26+. **0.3.0 is a debug evaluation milestone.** The ledger works offline; optional Scour Email uses Google's Gmail API. Development and screenshots use synthetic records only.
+Native Android personal finance application, RSD/EUR, API 26+. **0.4.0 is a debug evaluation milestone.** The ledger works offline; optional Scour Email uses Google's Gmail API. Development and screenshots use synthetic records only.
 
 ## This update
 
-- Home, Accounts, Spending, Goals and Noēsis navigation; shared design tokens, light/dark themes, larger controls, spacing and 48dp minimum touch targets. No prominent Hide/Show control; authentication, automatic locking and screenshot protection remain.
+0.4.0 opens the system biometric/credential prompt automatically on entry and uses a fingerprint retry icon instead of an Unlock button. The three capture buttons have identical dimensions and distinct colours. Home has income/spending trend bars, income-source and category rings; Goals has a savings-allocation ring. Every chart includes exact text amounts and currency. Chat reports are separate from the Android ledger.
+
+
+- Home, Spending, Goals and Noēsis navigation; account management under Settings and the Home balance; shared design tokens, light/dark themes, larger controls, spacing and 48dp minimum touch targets. No prominent Hide/Show control; authentication, automatic locking and screenshot protection remain.
 - Home shows recorded net balances, safe-to-spend with completeness checks, income, spending, budget, category breakdown and actual savings. Scour Email, Scan Bill and Add Bill are visible actions.
 - Monthly overall/category budgets, editable warning thresholds, remaining amounts, category/merchant drilldown, date filters and monthly spending comparisons. Optional local notifications use persisted threshold deduplication and quiet hours. Checks run after recorded changes; no continuous background monitoring.
 - Multiple actual savings accounts and named goals with account-linked allocations, priorities, deadlines, contribution pace and history. Allocations cannot exceed actual savings; savings and goal allocations are not deducted twice from safe-to-spend.
@@ -14,13 +17,13 @@ Native Android personal finance application, RSD/EUR, API 26+. **0.3.0 is a debu
 
 ## Install and begin
 
-Use the locally signed `Noesis-Finance-v0.3.0-debug.apk` from the delivered releases folder. Install over the existing app; preserve the signing identity and data. Do not uninstall a data-bearing installation to resolve a signature mismatch. CI APKs use a different disposable debug key.
+Use the locally signed `Noesis-Finance-v0.4.0-debug.apk` from the delivered releases folder. Install over the existing app; preserve the signing identity and data. Do not uninstall a data-bearing installation to resolve a signature mismatch. CI APKs use a different disposable debug key.
 
 1. Set a secure device PIN/password/pattern, install and authenticate.
-2. In Accounts, add real bank, cash, savings or credit accounts with opening balances immediately before recorded transactions. Do not duplicate a bank balance as a debit-card balance.
+2. In Settings → My account and balances, add real bank, cash, savings or credit accounts with opening balances immediately before recorded transactions. Do not duplicate a bank balance as a debit-card balance.
 3. Review safeguards and reservations. Additional protected reserves must be outside savings accounts; posted expenses must not remain reserved as pending bills. Confirm coverage, which expires after seven days.
 4. In Spending, set the monthly and optional category budgets. Enable notifications only if wanted. In Goals, allocate existing savings or record an actual transfer into savings.
-5. Scan a synthetic receipt and review every proposed field. For Scour Email, complete the linked setup guide first. Authorization never automatically posts a cash transaction.
+5. Scan a synthetic receipt and review every proposed field. Scour Email opens Google authorization directly; provider configuration must still exist for connection to succeed. Authorization never automatically posts a cash transaction.
 6. Create and restore a synthetic portable encrypted backup before relying on the application.
 
 A secure phone has not yet been available for positive PIN/biometric and end-to-end phone testing. Native layouts were measured at 360/390/412dp on authorized Android test hardware, including enlarged text. This does not replace a real-phone test. Use synthetic records until that validation is complete.

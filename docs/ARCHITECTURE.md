@@ -1,4 +1,4 @@
-# Architecture — 0.3.0
+# Architecture — 0.4.0
 
 Native Java, API 26+, application ID `com.noesis.finance`. The existing native implementation is retained. Production dependencies now include Google Play services authorization, bundled ML Kit Latin text recognition, AndroidX Core and ExifInterface. No backend or desktop synchronization belongs to the current programme.
 
@@ -13,7 +13,7 @@ Native Java, API 26+, application ID `com.noesis.finance`. The existing native i
 - `GmailDiscovery`: fixed-host HTTPS Gmail read-only adapter, pagination/cancellation, date bounds, MIME body extraction and stable evidence IDs. Authorization uses Google's native AuthorizationClient. No AI interprets messages, and no discovered document automatically creates a cash entry.
 - `LedgerRepository`: bounded AES-256-GCM snapshot in no-backup storage, authenticated Keystore key, AtomicFile/fsync and saved-byte verification. UI switches to a candidate only after successful persistence.
 - `BackupCodec`: independent portable AES-GCM envelope with random salt/nonce and PBKDF2-HMAC-SHA256 (600,000 iterations). Explicit restore validates first and rotates the device key.
-- `DesignTokens`: shared palette/spacing. `MainActivity`: Home/Accounts/Spending/Goals/Noēsis navigation, forms, authentication and worker orchestration. The activity remains large; further extraction should preserve tested behavior rather than introduce a framework rewrite.
+- `DesignTokens`: shared palette/spacing. `MainActivity`: Home/Spending/Goals/Noēsis navigation with secondary account management, forms, authentication and worker orchestration. The activity remains large; further extraction should preserve tested behavior rather than introduce a framework rewrite.
 
 ## Financial meaning
 
@@ -32,3 +32,9 @@ Snapshots are bounded to 16 MiB, 20,000 transactions and 1,000 accounts. Transac
 Tokens are transient worker values managed through Google authorization; they are not serialized in the ledger or backup. Local OCR does not upload images. Camera captures use private cache/FileProvider and are removed after processing/cancellation; crash-leftover cache cleanup remains a hardening item. No external AI, payment execution, server pairing or desktop synchronization exists.
 
 Tests use synthetic records, isolated storage/key namespaces and in-memory UI fixtures. Layout measurements on an Android TV do not establish secure-phone authentication or phone compatibility.
+
+## Visual dashboard and entry flow
+
+DashboardData derives exact six-month income/net-spending series, payer-based income sources, category totals and actual savings/allocations from the existing ledger. FinanceChart renders native Canvas bars and rings; only pixel ratios use floating point. Text legends and accessibility descriptions retain exact minor-unit values. Refund-negative categories are listed outside positive ring shares. Monthly cash flow is explicitly distinct from actual savings. FingerprintView is a retry affordance; the existing system prompt performs authentication automatically on entry, with device-credential fallback and no custom biometric collection. Cancelling does not trigger a prompt loop.
+
+The normal Gmail flow opens native consent directly, remembers independently authorized accounts and starts a reviewed scan. Provider registration is still required; removing setup instructions does not create or bypass authorization. The user chose daily chat reports separately; no OpenAI API credential, scheduled ChatGPT worker or chat-to-ledger synchronization is present in the Android app.

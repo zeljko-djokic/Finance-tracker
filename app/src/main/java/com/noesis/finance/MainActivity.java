@@ -31,6 +31,7 @@ public class MainActivity extends Activity {
   private DesignTokens tokens;
   private volatile long sessionEpoch;
   private boolean unlocked = false, authenticating = false, picker = false, busy = false;
+  private boolean offerAuthentication = true;
   private long authenticatedAt;
   private android.net.Uri deferredUri;
   private int deferredRequest;
@@ -142,7 +143,16 @@ public class MainActivity extends Activity {
   protected void onResume() {
     super.onResume();
     if (unlocked && SystemClock.elapsedRealtime() - authenticatedAt >= sessionLimit()) lock();
-    if (!unlocked && !authenticating) lockedScreen("Unlock your private financial ledger");
+    if (!unlocked && !authenticating) {
+      lockedScreen("Use your fingerprint to open your finances");
+      if (offerAuthentication) {
+        offerAuthentication = false;
+        handler.post(
+            () -> {
+              if (!unlocked && !authenticating && !isFinishing()) authenticate();
+            });
+      }
+    }
   }
 
   @Override
@@ -151,6 +161,7 @@ public class MainActivity extends Activity {
     if (!picker && !authenticating) {
       cancelDiscovery = true;
       lock();
+      offerAuthentication = true;
     }
   }
 
@@ -205,11 +216,26 @@ public class MainActivity extends Activity {
     root.setBackgroundColor(bg);
     root.addView(text("NOĒSIS FINANCE", 27, fg));
     root.addView(text(message, 16, muted));
-    root.addView(button("Unlock", this::authenticate));
+    FingerprintView scanner = new FingerprintView(this, accent);
+    LinearLayout.LayoutParams scannerSize = new LinearLayout.LayoutParams(dp(128), dp(128));
+    scannerSize.gravity = Gravity.CENTER_HORIZONTAL;
+    scannerSize.topMargin = dp(48);
+    scannerSize.bottomMargin = dp(24);
+    root.addView(scanner, scannerSize);
+    scanner.setContentDescription("Fingerprint scanner. Retry device authentication");
+    scanner.setFocusable(true);
+    scanner.setOnClickListener(
+        v -> {
+          if (!authenticating) authenticate();
+        });
+    TextView hint = text("Your device opens the secure scanner automatically", 14, muted);
+    hint.setGravity(Gravity.CENTER);
+    root.addView(hint);
     setContentView(root);
   }
 
   private void authenticate() {
+    if (authenticating || unlocked || isFinishing()) return;
     KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
     if (!km.isDeviceSecure()) {
       lockedScreen(
@@ -383,6 +409,11 @@ public class MainActivity extends Activity {
                 ? warning
                 : accent;
     TextView primary = text(value, label.equals("Financial status") ? 20 : 26, stateColor);
+    if (label.equals("SAFE TO SPEND")) {
+      shape.setOrientation(GradientDrawable.Orientation.TL_BR);
+      shape.setColors(
+          tokens.dark ? new int[] {0xff123c43, 0xff192b49} : new int[] {0xffe0f4ee, 0xffe5edff});
+    }
     primary.setTypeface(null, Typeface.BOLD);
     box.addView(primary);
     box.addView(text(note, 14, muted));
@@ -496,8 +527,8 @@ public class MainActivity extends Activity {
     }
     LinearLayout navigation = new LinearLayout(this);
     navigation.setPadding(0, dp(8), 0, 0);
-    String[] names = {"Home", "Accounts", "Spending", "Goals", "Noēsis"};
-    String[] icons = {"⌂", "▤", "▥", "◎", "✦"};
+    String[] names = {"Home", "Spending", "Goals", "Noēsis"};
+    String[] icons = {"⌂", "▥", "◎", "✦"};
     for (int i = 0; i < names.length; i++) {
       String name = names[i];
       Button tab =
@@ -596,6 +627,139 @@ public class MainActivity extends Activity {
     body.addView(row);
   }
 
+  private void captureActions() {
+    String[] labels = {"✦  Scour Email", "▣  Scan Bill", "＋  Add Bill"};
+    Runnable[] actions = {
+      this::scourEmail,
+      this::scanBill,
+      () -> {
+        newType = "Expense";
+        transactionForm(null);
+      }
+    };
+    int[] colors = {
+      tokens.dark ? 0xff77ddc4 : 0xff006c58,
+      tokens.dark ? 0xffaac7ff : 0xff285aa7,
+      tokens.dark ? 0xffd4b9ff : 0xff7043a0
+    };
+    for (int i = 0; i < labels.length; i++) {
+      Button action = button(labels[i], actions[i]);
+      action.setTextSize(16);
+      action.setTypeface(null, Typeface.BOLD);
+      action.setTextColor(tokens.dark ? tokens.background : 0xffffffff);
+      GradientDrawable shape = new GradientDrawable();
+      shape.setColor(colors[i]);
+      shape.setCornerRadius(dp(14));
+      action.setBackground(
+          new android.graphics.drawable.RippleDrawable(
+              android.content.res.ColorStateList.valueOf(0x30ffffff), shape, null));
+      LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, dp(56));
+      size.bottomMargin = dp(12);
+      body.addView(action, size);
+    }
+  }
+
+  private LinearLayout chartPanel(String heading, String note) {
+    LinearLayout box = column();
+    box.setPadding(dp(16), dp(16), dp(16), dp(16));
+    GradientDrawable shape = new GradientDrawable();
+    shape.setColor(panel);
+    shape.setCornerRadius(dp(18));
+    box.setBackground(shape);
+    TextView label = text(heading, 17, fg);
+    label.setTypeface(null, Typeface.BOLD);
+    box.addView(label);
+    box.addView(text(note, 12, muted));
+    LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
+    size.bottomMargin = dp(16);
+    body.addView(box, size);
+    return box;
+  }
+
+  private void chartLegend(LinearLayout box, String label, long amount, int color) {
+    TextView row = text("●  " + label + " · " + money(amount), 14, color);
+    row.setPadding(0, dp(8), 0, dp(8));
+    box.addView(row);
+  }
+
+  private void ringChart(String heading, String note, Map<String, Long> entries) {
+    if (entries.isEmpty()) return;
+    // Limit the visual to six segments, preserving exact remaining values as Other.
+    Map<String, Long> slices = new LinkedHashMap<>();
+    long other = 0;
+    for (Map.Entry<String, Long> entry : entries.entrySet()) {
+      if (entry.getValue() <= 0) continue;
+      if (slices.size() < 5) slices.put(entry.getKey(), entry.getValue());
+      else other = Math.addExact(other, entry.getValue());
+    }
+    if (other > 0) {
+      String otherLabel = "Other items (combined)";
+      while (slices.containsKey(otherLabel)) otherLabel += " ·";
+      slices.put(otherLabel, other);
+    }
+    LinearLayout box = chartPanel(heading, note);
+    if (!slices.isEmpty()) {
+      long[] values = new long[slices.size()];
+      int i = 0;
+      StringBuilder accessible = new StringBuilder(heading);
+      for (Map.Entry<String, Long> entry : slices.entrySet()) {
+        values[i++] = entry.getValue();
+        accessible.append(". ").append(entry.getKey()).append(": ").append(money(entry.getValue()));
+      }
+      box.addView(
+          new FinanceChart(this, tokens, values, accessible.toString()),
+          new LinearLayout.LayoutParams(-1, dp(160)));
+      i = 0;
+      for (Map.Entry<String, Long> entry : slices.entrySet())
+        chartLegend(
+            box,
+            entry.getKey(),
+            entry.getValue(),
+            FinanceChart.COLORS[i++ % FinanceChart.COLORS.length]);
+    } else box.addView(text("No positive amounts to chart in this period", 14, muted));
+    for (Map.Entry<String, Long> entry : entries.entrySet())
+      if (entry.getValue() < 0)
+        chartLegend(
+            box, entry.getKey() + " · net refund (outside ring)", entry.getValue(), tokens.blue);
+  }
+
+  private void dashboardCharts() throws Exception {
+    DashboardData data = new DashboardData(ledger, currency, selectedMonth);
+    LinearLayout box =
+        chartPanel(
+            "Income & spending", "Six recorded months · " + currency + " · transfers excluded");
+    String[] labels = new String[6];
+    StringBuilder description = new StringBuilder("Income and net spending by month");
+    for (int i = 0; i < 6; i++) {
+      labels[i] =
+          data.months[i].format(
+              java.time.format.DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH));
+      description
+          .append(". ")
+          .append(data.months[i])
+          .append(": income ")
+          .append(money(data.income[i]))
+          .append(", spending ")
+          .append(money(data.spending[i]));
+    }
+    box.addView(
+        new FinanceChart(this, tokens, data.income, data.spending, labels, description.toString()),
+        new LinearLayout.LayoutParams(-1, dp(180)));
+    chartLegend(box, "Income this month", data.income[5], FinanceChart.COLORS[0]);
+    chartLegend(box, "Net spending this month", data.spending[5], FinanceChart.COLORS[1]);
+    box.addView(
+        text(
+            "Income less net spending: "
+                + money(Math.subtractExact(data.income[5], data.spending[5]))
+                + ". This is cash flow, not your savings balance.",
+            13,
+            muted));
+    ringChart(
+        "Income sources",
+        "Recorded income by payer · includes extra income you record",
+        data.incomeSources);
+  }
+
   private void statPair(String leftLabel, long left, String rightLabel, long right) {
     LinearLayout row = new LinearLayout(this);
     for (int i = 0; i < 2; i++) {
@@ -606,7 +770,7 @@ public class MainActivity extends Activity {
       box.setBackground(shape);
       box.setPadding(dp(14), dp(14), dp(14), dp(14));
       box.addView(text(i == 0 ? leftLabel : rightLabel, 12, muted));
-      TextView value = text(money(i == 0 ? left : right), 20, fg);
+      TextView value = text(money(i == 0 ? left : right), 20, i == 0 ? accent : tokens.blue);
       value.setTypeface(null, Typeface.BOLD);
       box.addView(value);
       LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
@@ -671,16 +835,18 @@ public class MainActivity extends Activity {
                 ? "After protected savings, unpaid obligations and pending costs."
                 : "Recorded net balances: " + money(balance) + " · not bank-connected");
     tapCard(() -> navigate(any ? "Safeguards" : "Accounts"));
-    if (any && ready) body.addView(text("Recorded net balances: " + money(balance), 14, muted));
-    body.addView(primary("✦  Scour Email", () -> navigate("Email")));
-    twoActions(
-        "▣  Scan Bill",
-        this::scanBill,
-        "＋  Add Bill",
-        () -> {
-          newType = "Expense";
-          transactionForm(null);
-        });
+    if (any) {
+      TextView accountSummary = text("My account · " + money(balance) + "  ›", 14, tokens.blue);
+      accountSummary.setMinHeight(dp(48));
+      accountSummary.setGravity(Gravity.CENTER_VERTICAL);
+      accountSummary.setFocusable(true);
+      accountSummary.setOnClickListener(
+          v -> {
+            if (!busy) navigate("Accounts");
+          });
+      body.addView(accountSummary);
+    }
+    captureActions();
     if (!any) {
       title("A simpler financial routine");
       body.addView(
@@ -701,6 +867,7 @@ public class MainActivity extends Activity {
         ledger.flow(currency, "Income", selectedMonth),
         "Net spending",
         netSpent(selectedMonth));
+    dashboardCharts();
     Planning.BudgetStatus budget =
         Planning.status(ledger, currency, selectedMonth, Planning.OVERALL, LocalDate.now());
     if (Planning.limit(ledger, currency, selectedMonth, Planning.OVERALL) == null) {
@@ -717,6 +884,8 @@ public class MainActivity extends Activity {
     Map<String, Long> categories =
         Planning.breakdown(
             ledger, currency, selectedMonth.atDay(1), selectedMonth.atEndOfMonth(), false);
+    ringChart(
+        "Spending by item", "Positive net categories · refunds reduce each category", categories);
     int shown = 0;
     long sum = Math.max(1, netSpent(selectedMonth));
     for (Map.Entry<String, Long> entry : categories.entrySet()) {
@@ -1169,6 +1338,21 @@ public class MainActivity extends Activity {
       if (currency.equals(goals.getJSONObject(i).getString("currency")))
         allocated = Math.addExact(allocated, goals.getJSONObject(i).getLong("allocated"));
     statPair("Actual savings", savings, "Unallocated", Math.subtractExact(savings, allocated));
+    if (savings > 0) {
+      Map<String, Long> portions = new LinkedHashMap<>();
+      for (int i = 0; i < goals.length(); i++) {
+        JSONObject goal = goals.getJSONObject(i);
+        if (currency.equals(goal.getString("currency"))) {
+          String name = goal.getString("name");
+          portions.put(
+              name, Math.addExact(portions.getOrDefault(name, 0L), goal.getLong("allocated")));
+        }
+      }
+      String free = "Unallocated savings";
+      while (portions.containsKey(free)) free += " ·";
+      portions.put(free, Math.subtractExact(savings, allocated));
+      ringChart("Your savings mix", "Actual savings allocated to goals · " + currency, portions);
+    }
     twoActions(
         "＋ Savings account",
         () -> {
@@ -1328,6 +1512,7 @@ public class MainActivity extends Activity {
 
   private void showSettings() {
     title("Preferences and security");
+    body.addView(button("My account and balances", () -> navigate("Accounts")));
     body.addView(button("Financial safeguards and assumptions", () -> navigate("Safeguards")));
     body.addView(button("Budget notifications and quiet hours", this::notificationForm));
     body.addView(button("Email connections", () -> navigate("Email")));
@@ -1806,24 +1991,8 @@ public class MainActivity extends Activity {
   private void showEmail() throws Exception {
     title("Scour Email");
     body.addView(
-        text(
-            "Find financial emails in your independently authorized Gmail accounts. No ChatGPT or"
-                + " Gemini account is used. Discovery creates review items, never automatic cash"
-                + " transactions.",
-            15,
-            muted));
-    if (!ledger.data.optBoolean("gmailConfigured")) {
-      card(
-          "ONE TIME GOOGLE SETUP",
-          "Not connected",
-          "Enable Gmail API and register this Android signing certificate in your Google Cloud"
-              + " project. No password or client secret belongs in this app.");
-      body.addView(button("Google setup instructions", this::emailSetup));
-      body.addView(
-          button(
-              "I completed Google Cloud setup",
-              () -> mutate(next -> next.data.put("gmailConfigured", true))));
-    } else body.addView(primary("Add / authorize Gmail account", () -> authorizeMail("", false)));
+        text("Receipts, statements and income documents, together for review.", 15, muted));
+    body.addView(primary("Connect another Gmail account", () -> authorizeMail("", true)));
     body.addView(button("Scan dates · " + scanFrom + " — " + scanTo, this::scanDates));
     JSONArray accounts = ledger.data.getJSONArray("mailAccounts");
     for (int i = 0; i < accounts.length(); i++) {
@@ -1889,32 +2058,48 @@ public class MainActivity extends Activity {
               muted));
     body.addView(
         text(
-            "Current scan reads matching message text and attachment metadata, up to 500 new"
-                + " messages per pass. PDF/XLSX attachment extraction, payslip history and"
-                + " scheduled background scans are not implemented. Repeat a partial scan to"
-                + " continue using stable message IDs; known evidence is skipped.",
+            "Daily ChatGPT reports are managed in your chat. They do not update this ledger"
+                + " automatically.",
             13,
             muted));
+    body.addView(
+        button(
+            "What this scan covers",
+            () ->
+                alert()
+                    .setTitle("Discovery coverage")
+                    .setMessage(
+                        "Matching message text and attachment metadata, up to 500 new messages per"
+                            + " pass. Attachment contents need separate review. ChatGPT reports use"
+                            + " separately connected Gmail access; this app does not receive those"
+                            + " reports or run background ChatGPT scans.")
+                    .setPositiveButton("Close", null)
+                    .show()));
     body.addView(button("Offline alternative · paste financial text", this::pasteReceipt));
     body.addView(button("Import a bank CSV instead", this::chooseImportAccount));
   }
 
-  private void emailSetup() {
-    alert()
-        .setTitle("Gmail authorization setup")
-        .setMessage(
-            "1. Create a Google Cloud project and enable Gmail API.\n"
-                + "2. Configure OAuth consent and add each intended testing account. Gmail"
-                + " read-only is a restricted scope.\n"
-                + "3. Register an Android OAuth client for com.noesis.finance and this APK's SHA-1"
-                + " signing certificate. The certificate is listed in the local setup guide.\n"
-                + "4. Return here and mark setup complete, then use Google's own account/consent"
-                + " dialog.\n\n"
-                + "No desktop backend, client secret or mailbox password is needed. External"
-                + " publication may require Google's verification. This authorization has not yet"
-                + " been verified on your phone.")
-        .setPositiveButton("Close", null)
-        .show();
+  private void scourEmail() {
+    if (!unlocked || busy) return;
+    try {
+      JSONArray accounts = ledger.data.getJSONArray("mailAccounts");
+      navigate("Email");
+      if (accounts.length() == 0) authorizeMail("", true);
+      else if (accounts.length() == 1)
+        authorizeMail(accounts.getJSONObject(0).getString("email"), true);
+      else {
+        String[] names = new String[accounts.length() + 1];
+        for (int i = 0; i < accounts.length(); i++)
+          names[i] = accounts.getJSONObject(i).getString("email");
+        names[accounts.length()] = "Connect another Gmail account";
+        alert()
+            .setTitle("Scour Gmail")
+            .setItems(names, (d, i) -> authorizeMail(i == names.length - 1 ? "" : names[i], true))
+            .show();
+      }
+    } catch (Exception ex) {
+      error(ex);
+    }
   }
 
   private void scanDates() {
@@ -2007,8 +2192,9 @@ public class MainActivity extends Activity {
               if (unlocked)
                 error(
                     new IOException(
-                        "Google authorization failed. Complete Android OAuth client setup, enable"
-                            + " Gmail API and add testing users. No mailbox was scanned."));
+                        "Gmail could not connect. Please try again. If it continues, the app's"
+                            + " Google connection needs developer configuration. No mailbox was"
+                            + " scanned."));
             });
   }
 
