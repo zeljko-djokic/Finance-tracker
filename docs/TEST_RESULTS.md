@@ -18,7 +18,7 @@
 | APK SHA-256 | d116bc99230c3fc20c893095ea957cb53fffc0af4b109486945523a17eeb3745 |
 | APK bytes | 50,775,951; bundled OCR/Google dependencies increase size |
 | Hosted baseline CI | Success at 4146303, run 46770228213 |
-| Hosted 0.3.0 CI | Pending publication/verification at this checkpoint |
+| Hosted 0.3.0 CI | Success for 8bf80a5; run 46850212735; APK and validation artifacts uploaded |
 | Live Gmail / Cloud OAuth setup | Not executed; user has not configured Cloud project/client |
 | Positive secure-phone unlock | Not executed; no secure phone available |
 | Broad lifecycle/process-death/storage-exhaustion matrix | Still required |

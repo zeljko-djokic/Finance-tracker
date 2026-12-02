@@ -16,7 +16,7 @@ Bundled offline Latin OCR from camera/gallery and reviewed text/image sharing. N
 - Android lint: No issues found. Debug APK and instrumentation APK assembled.
 - Final full device suite: 12 passed in 121.739 seconds, including bundled OCR, actual private notification posting, encrypted storage/recovery and synthetic interface/layout checks. The prior OCR decimal-spacing failure was diagnosed from actual synthetic recognized text and corrected with a regression test.
 - Phone-width/theme layout tests measure native views at 360/390/412dp including font scale 1.4, with synthetic data. Authorized hardware is API 30 Android TV, not a secure phone.
-- Hosted CI baseline commit `4146303adc7a54c331a7a6cb2fd5e8b45c2ca9c7` succeeded: https://github.com/zeljko-djokic/Finance-tracker/actions/runs/46770228213 . Hosted 0.3.0 validation awaits publication; do not confuse it with that baseline run.
+- Hosted CI baseline commit `4146303adc7a54c331a7a6cb2fd5e8b45c2ca9c7` succeeded: https://github.com/zeljko-djokic/Finance-tracker/actions/runs/46770228213 . Hosted 0.3.0 validation succeeded for implementation commit 8bf80a5fea1ccc8e955f5bced56be2698c8c492f: https://github.com/zeljko-djokic/Finance-tracker/actions/runs/46850212735 . The source is published on feature/noesis-android.
 
 ## Environment and continuity
 
