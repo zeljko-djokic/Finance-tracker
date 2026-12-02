@@ -65,11 +65,11 @@ public class InterfaceTest {
                 .put("reviewedOn", LocalDate.now().toString());
             field(activity, "ledger", ledger);
             field(activity, "unlocked", true);
-            field(activity, "hidden", false);
+
             call(activity, "render");
             View root = (View) field(activity, "root");
-            assertTrue(contains(root, "Safe to spend"));
-            assertTrue(contains(root, "Financial review recommended"));
+            assertTrue(contains(root, "SAFE TO SPEND"));
+            assertTrue(contains(root, "Scour Email"));
             render(root, new File(activity.getCacheDir(), "synthetic-overview.png"));
             ViewGroup navigation =
                 (ViewGroup) ((ViewGroup) root).getChildAt(((ViewGroup) root).getChildCount() - 1);
@@ -93,9 +93,9 @@ public class InterfaceTest {
             activity
                 .getResources()
                 .updateConfiguration(original, activity.getResources().getDisplayMetrics());
-            field(activity, "page", "Future");
+            field(activity, "page", "Goals");
             call(activity, "render");
-            assertTrue(contains((View) field(activity, "root"), "Future"));
+            assertTrue(contains((View) field(activity, "root"), "Goals"));
             call(activity, "lock");
             assertEquals(false, field(activity, "unlocked"));
             assertNull(field(activity, "ledger"));

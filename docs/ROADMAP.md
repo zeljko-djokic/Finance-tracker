@@ -1,14 +1,14 @@
-# Development roadmap and limits
+# Programme roadmap
 
-| Phase | Current state | Required next work |
+| Milestone | Current evidence | Remaining work |
 |---|---|---|
-| 1 Build/baseline | Built, launched on authorized Android device, checkpointed | Keep wrapper and CI reproducible; review SDK/AGP upgrades separately |
-| 2 Secure foundation | Exact engine, encrypted snapshots, authentication gate, portable restore, schema rejection and tests implemented | Positive secure-phone unlock tests, actual legacy migration, storage-exhaustion/process-kill tests and independent audit |
-| 3 Usability | Five sections, account setup, themes, privacy, reserve goal/affordability implemented | Secure phone UX, large text/tablet checks, localization, compact navigation, multiple named goals |
-| 4 Automation | Strict CSV profile, idempotency/conflicts, duplicate warnings and learned merchant categories | Bank profiles, per-record import review, PDF/XLSX/OCR, multi-source reconciliation with evidence and undo, persisted action lifecycle |
-| 5 Professional income | Manual income entries; configurable-rate lesson arithmetic tested | Students, lessons, payment allocations, prepaid credit versus earned revenue, packages, invoices and profitability |
-| 6 Intelligence | Current safe-to-spend, constant-flow horizons, reserve runway and purchase estimate | Dated obligations, confirmed/expected/speculative scenario modeling, subscriptions, richer career simulator |
-| 7 Integrations | Honest unavailable states and proposed secure contract | Authorized Gmail/Calendar/Sheets clients, supported Wallet-export adapter, Noēsis pairing/conflicts, optional AI provider abstraction |
-| 8 Release | Debug APK and local checks | Real phone verification, accessibility/performance matrix, background processing, signing-key lifecycle, independent security review and stable release |
+| A — Baseline, CI and interface | Existing history preserved; hosted baseline CI repaired; five new primary sections, shared tokens and phone-width/theme measurements | Secure-phone UX, accessibility and process/lifecycle matrix; continue reducing activity complexity |
+| B — Spending, budgets, savings and alerts | Exact category/merchant spending, monthly caps/thresholds, goal allocations/history, private notification posting and deduplication | Real-phone notification permission/quiet-hour lifecycle checks, richer editing and dated obligations |
+| C — Financial discovery | Native multi-account authorization and bounded Gmail message discovery/review implemented; setup guide prepared | User Cloud configuration and live authorization, attachment extraction, durable progress/history cursors, background jobs, reconciliation/conflicts/undo |
+| D — Capture and imports | Camera/gallery bundled Latin OCR, text/image sharing, conservative totals and review; strict CSV adapter | PDF/XLSX/OFX and bank profiles, QR/crop/multi-image, attachment OCR, broader duplicate reconciliation and source evidence UX |
+| E — Teaching/professional income | Manual income and tested price arithmetic | Students/lessons, earned versus prepaid money, packages, invoices and profitability |
+| F — Financial intelligence | Deterministic safe-to-spend, budgets, savings pace, simple projections and shortfall review | Dated obligations/subscriptions, explicit confidence and confirmed/expected/speculative scenarios, richer career simulator |
+| G — Optional integrations | Gmail foundation above; offline deterministic system retained | Provider-controlled AI, Calendar/Sheets and supported export adapters only where authorized; no desktop/server work |
+| H — Production readiness | Debug build, local test evidence, encrypted backups and reproducible workflow | Secure phone and Android-version matrix, legacy migration, process-kill/storage-exhaustion recovery, security audit, release signing and measured performance |
 
-The aspirational 95% automation target has not been measured or achieved. This version requires manual transaction coverage and reservations. No automatic monitoring, payments, purchases or subscription cancellation exists. No mature-release claim is made.
+All phases are incremental; 0.3.0 is not the completed product. The 95% administration-reduction goal is not measured or achieved. No continuous monitoring, automatic purchase/payment, desktop synchronization or server integration is implemented.

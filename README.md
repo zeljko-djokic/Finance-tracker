@@ -1,78 +1,53 @@
 # Noēsis Finance
 
-Offline native Android financial ledger, RSD/EUR, API 26+. Version 0.2.0 is a **debug evaluation milestone**, not a production release or the completed autonomous system. No real financial records were used during development. The old 0.1.0 baseline APK has unencrypted storage and must not be used for financial data.
+Native Android personal finance application, RSD/EUR, API 26+. **0.3.0 is a debug evaluation milestone.** The ledger works offline; optional Scour Email uses Google's Gmail API. Development and screenshots use synthetic records only.
 
-## Available now
+## This update
 
-- Multiple bank, cash, savings and card accounts; exact integer minor units; income, expenses, refunds, reimbursements, adjustments and same-currency transfers.
-- AES-256-GCM local storage with device-authenticated Android Keystore keys, atomic writes, validation and saved-byte checks; encrypted portable backup/restore with fresh device-key recovery.
-- Overview, Ledger, Actions, Future and Noēsis; system light/dark theme, hidden amounts by default, adaptive icon and configurable 1/2/5-minute automatic locking.
-- Safe-to-spend reservations, data freshness, monthly cash flow, emergency-reserve goal, basic runway, constant-flow scenarios and purchase-affordability check. EUR net-income goal starts at an editable €2,000; this is a planning target, never fabricated income.
-- Reviewed CSV imports with stable source identifiers/content fingerprints, repeated-import protection, similar-purchase warnings and reversible learned merchant categories. Plaintext transaction export is separate from full encrypted backup.
+- Home, Accounts, Spending, Goals and Noēsis navigation; shared design tokens, light/dark themes, larger controls, spacing and 48dp minimum touch targets. No prominent Hide/Show control; authentication, automatic locking and screenshot protection remain.
+- Home shows recorded net balances, safe-to-spend with completeness checks, income, spending, budget, category breakdown and actual savings. Scour Email, Scan Bill and Add Bill are visible actions.
+- Monthly overall/category budgets, editable warning thresholds, remaining amounts, category/merchant drilldown, date filters and monthly spending comparisons. Optional local notifications use persisted threshold deduplication and quiet hours. Checks run after recorded changes; no continuous background monitoring.
+- Multiple actual savings accounts and named goals with account-linked allocations, priorities, deadlines, contribution pace and history. Allocations cannot exceed actual savings; savings and goal allocations are not deducted twice from safe-to-spend.
+- Camera/gallery receipt scanning with bundled on-device Latin OCR, text sharing and editable review before posting an expense. Explicit payable totals only; conflicting or missing totals require review. Payslips, statements and unpaid invoices remain supporting evidence.
+- Native Google authorization and multi-account Gmail discovery implementation, bounded date searches, stable message IDs, review queue, cancellation and revocation. **Cloud configuration and live Gmail verification are pending.** Current extraction covers message bodies and attachment metadata, not attachment contents. See [Gmail setup](docs/GMAIL_SETUP.md).
+- Existing exact minor-unit ledger, transfers/refunds, encrypted atomic storage, portable encrypted backup, CSV import/export and learned merchant categories remain.
 
-## Install on a phone
+## Install and begin
 
-1. Copy `Noesis-Finance-v0.2.0-debug.apk` from the release output to the phone.
-2. Open it in the phone's Files app. If Android asks, allow installation from that Files app, then install. No Android Studio is needed.
-3. Ensure the phone has a secure PIN, password or pattern. Open Noēsis Finance and authenticate. Android 11+ can use supported strong biometrics; Android 8–10 uses device credentials.
-4. In Ledger, add an account with its balance immediately before the first transaction date. Use separate RSD/EUR accounts. Do not count both a debit card and its underlying bank balance.
-5. In Future, set protected reserve, other committed savings, unpaid obligations and unposted pending expenses. Reserve each amount once, then confirm completeness. Add manual transactions or import the supported CSV profile.
-6. Before relying on the app, use synthetic records to create a backup, make a small change and restore the backup. Keep a strong unique backup password safely outside the phone.
+Use the locally signed `Noesis-Finance-v0.3.0-debug.apk` from the delivered releases folder. Install over the existing app; preserve the signing identity and data. Do not uninstall a data-bearing installation to resolve a signature mismatch. CI APKs use a different disposable debug key.
 
-The current connected test device is an Android TV, not a secure phone. Storage/backup/integrity tests passed there. Positive PIN/biometric unlock and complete real-phone workflows remain to be tested. Use synthetic data until that validation is completed. The isolated phone emulator could not boot on this PC without a working hypervisor; no Windows hypervisor settings were changed.
+1. Set a secure device PIN/password/pattern, install and authenticate.
+2. In Accounts, add real bank, cash, savings or credit accounts with opening balances immediately before recorded transactions. Do not duplicate a bank balance as a debit-card balance.
+3. Review safeguards and reservations. Additional protected reserves must be outside savings accounts; posted expenses must not remain reserved as pending bills. Confirm coverage, which expires after seven days.
+4. In Spending, set the monthly and optional category budgets. Enable notifications only if wanted. In Goals, allocate existing savings or record an actual transfer into savings.
+5. Scan a synthetic receipt and review every proposed field. For Scour Email, complete the linked setup guide first. Authorization never automatically posts a cash transaction.
+6. Create and restore a synthetic portable encrypted backup before relying on the application.
 
-For an already authorized test phone:
+A secure phone has not yet been available for positive PIN/biometric and end-to-end phone testing. Native layouts were measured at 360/390/412dp on authorized Android test hardware, including enlarged text. This does not replace a real-phone test. Use synthetic records until that validation is complete.
 
-```powershell
-adb devices -l
-adb -s PHONE_SERIAL install -r Noesis-Finance-v0.2.0-debug.apk
-adb -s PHONE_SERIAL shell am start -W -n com.noesis.finance/.MainActivity
-```
+## Build and verification
 
-Use `-r` for updates signed by the same key. Do not uninstall an existing data-bearing installation to resolve a signature mismatch. A debug APK produced on a different machine or CI may use a different key; export and verify a portable backup before changing signing identity.
-
-## Build locally
-
-Installed command-line resources are under `Documents/Codex/Local Assistant/Android`: `jdk-17`, `finance-sdk` and `finance-gradle-cache`. They do not require Android Studio or permanent global environment changes.
+JDK 17, AGP 8.7.3, SDK/build-tools 35, Gradle 8.9 wrapper with distribution checksum. Existing tools live in `Documents/Codex/Local Assistant/Android`; Android Studio is unnecessary.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Build.ps1
-# After dependencies are cached:
-powershell -ExecutionPolicy Bypass -File .\Build.ps1 -Offline
+.\Build.ps1
+# Cached dependencies:
+.\Build.ps1 -Offline
 ```
 
-On another Windows computer, pass `-JavaHome` and `-SdkRoot` for existing JDK 17 and Android SDK directories. Build.ps1 generates ignored local.properties. Gradle 8.9 is pinned by the checked-in wrapper and SHA-256. AGP 8.7.3 uses platform/build-tools 35.0.0. The SDK metadata-version warning from the older baseline AGP/newer command-line tools is known; it does not prevent the verified build.
+Pass `-JavaHome` / `-SdkRoot` for other existing installations. The script creates ignored local.properties and runs JVM tests, lint and debug APK/test APK assembly. CI executes those checks and uploads artifacts; it does not execute connected-device tests. See [test evidence](docs/TEST_RESULTS.md).
 
-Direct command-line equivalent after setting JAVA_HOME, SDK and local.properties:
+## Recovery and current limits
 
-```powershell
-.\gradlew.bat --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
-adb -s TEST_SERIAL install -r app\build\outputs\apk\debug\app-debug.apk
-adb -s TEST_SERIAL install -r app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk
-adb -s TEST_SERIAL shell am instrument -w -r com.noesis.finance.test/androidx.test.runner.AndroidJUnitRunner
-```
+AES-256-GCM storage requires a recently authenticated device key. Portable backups have a separate password; losing both device key and backup password loses the records. Restore fully validates before explicit atomic replacement, not merge. Decryption/schema errors preserve the original file and block edits. Schema 1 encrypted records migrate to schema 2; original plaintext SharedPreferences migration remains pending and is blocked rather than overwritten.
 
-Only run instrumentation against an authorized test device. It uses synthetic data and a separate key namespace/directory. Synthetic UI preview instrumentation injects in-memory data; it does not prove successful authentication. CI compiles instrumentation but has no connected phone; it executes JVM tests and lint and uploads a debug APK and reports.
-
-## Recovery and limits
-
-If a ledger cannot be decrypted or validated, editing is blocked and the original file is preserved. After device authentication, restore a validated portable encrypted backup through the recovery control. Device keys cannot be recovered after uninstall/device replacement; portable backups use a separate password. Wrong passwords, tampering and unsupported schemas fail closed. Restoration replaces all current records after confirmation, rather than merging them.
-
-Original prototype SharedPreferences records are detected and blocked; a reviewed migration is still pending. Do not clear a legacy installation to proceed. There is no claimed successful legacy migration.
-
-Accounts and reservations are manually confirmed, and confirmation becomes stale after seven days. The app cannot identify every missing transaction. Forecasts exclude unmodeled expenses and are not purchasing guarantees. Snapshot limits are 16 MiB / 20,000 transactions; no automatic multi-device synchronization exists.
-
-Teaching payment packages, invoices, multi-source reconciliation/undo, bank-specific profiles, PDF/XLSX/OCR, subscriptions, robust career scenarios, Gmail, Wallet, Calendar, Sheets, AI, server pairing, scheduled imports and notifications remain incomplete. No automatic transfers or purchases exist. The 95% administration target has not been achieved or measured.
+The store is bounded to 16 MiB / 20,000 transactions. RSD/EUR remain separate. Manual coverage cannot prove that every bank record is present. No external AI provider, desktop synchronization, server pairing or payment execution is implemented; desktop/server work is excluded from this programme. Gmail attachment parsing, PDF/XLSX/OFX profiles, durable background discovery, broad reconciliation/undo, teaching administration, subscriptions and advanced scenarios remain future work. The 95% automation target is unmeasured.
 
 ## Project documents
 
-- [Current status and exact next action](PROJECT_STATUS.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Security and production signing](SECURITY.md)
-- [Statement import profile](docs/STATEMENT_IMPORT.md)
-- [Integration investigation and contract](docs/INTEGRATIONS.md)
-- [Roadmap and phase gaps](docs/ROADMAP.md)
-- [Changelog](CHANGELOG.md)
-- [Permanent developer instructions](AGENTS.md)
+- [Current status](PROJECT_STATUS.md) and [exact next steps](NEXT_STEPS.md)
+- [Architecture](docs/ARCHITECTURE.md), [security](SECURITY.md), [roadmap](docs/ROADMAP.md)
+- [Gmail setup](docs/GMAIL_SETUP.md), [integration boundaries](docs/INTEGRATIONS.md), [CSV profile](docs/STATEMENT_IMPORT.md)
+- [Changelog](CHANGELOG.md), [developer instructions](AGENTS.md)
 
-The existing repository was inspected and is public. Private visibility is recommended before storing sensitive configuration. No visibility change, force-push or branch deletion is authorized by this milestone. Source history is retained on `feature/noesis-android`.
+Development continues on `feature/noesis-android` in the existing public repository. Never commit financial records, tokens, passwords, private configuration or signing keys.

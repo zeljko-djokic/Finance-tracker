@@ -1,1 +1,1 @@
-<resources><string name="remember_category">Remember this merchant’s category</string></resources>
+<resources><string name="remember_category">Remember this merchant’s category</string><string name="enable_budget">Enable this budget</string><string name="enable_budget_alerts">Enable budget threshold notifications</string></resources>

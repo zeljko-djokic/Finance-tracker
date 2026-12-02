@@ -2,7 +2,6 @@ package com.noesis.finance;
 
 import android.app.*;
 import android.content.*;
-import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.biometrics.BiometricPrompt;
@@ -22,12 +21,16 @@ public class MainActivity extends Activity {
   private LedgerRepository repository;
   private Ledger ledger;
   private LinearLayout root, body;
-  private String page = "Overview", currency = "RSD", importAccount = "";
-  private boolean hidden = true,
-      unlocked = false,
-      authenticating = false,
-      picker = false,
-      busy = false;
+  private String page = "Home", currency = "RSD", importAccount = "";
+  private YearMonth selectedMonth = YearMonth.now();
+  private LocalDate rangeStart, rangeEnd;
+  private String accountFilter, categoryFilter, merchantFilter;
+  private boolean byMerchant = false;
+  private String newAccountKind = "Bank", newType = "Expense";
+  private JSONObject captureDraft;
+  private DesignTokens tokens;
+  private volatile long sessionEpoch;
+  private boolean unlocked = false, authenticating = false, picker = false, busy = false;
   private long authenticatedAt;
   private android.net.Uri deferredUri;
   private int deferredRequest;
@@ -37,6 +40,74 @@ public class MainActivity extends Activity {
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final Runnable expire = () -> lock();
   private static final int AUTH = 100, EXPORT = 11, BACKUP = 12, RESTORE = 13, IMPORT = 14;
+  private android.net.Uri sharedUri;
+  private String sharedText, sharedMime;
+
+  @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    setIntent(intent);
+    receiveIntent(intent);
+    if (unlocked && ledger != null) handleShared();
+  }
+
+  private void receiveIntent(Intent intent) {
+    if (intent == null) return;
+    String destination = intent.getStringExtra("destination");
+    if (Arrays.asList("Home", "Accounts", "Spending", "Goals", "Noēsis").contains(destination))
+      page = destination;
+    if (Intent.ACTION_SEND.equals(intent.getAction())) {
+      sharedMime = intent.getType();
+      android.net.Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+      if (uri != null && "content".equals(uri.getScheme())) sharedUri = uri;
+      CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+      if (text != null && text.length() <= 200_000) sharedText = text.toString();
+    }
+  }
+
+  private void handleShared() {
+    if (sharedUri != null) {
+      android.net.Uri uri = sharedUri;
+      sharedUri = null;
+      if (sharedMime != null && sharedMime.startsWith("image/")) scanImage(uri);
+      else
+        try {
+          List<JSONObject> accounts = currentAccounts();
+          if (accounts.isEmpty()) {
+            error(new IOException("Add an account before importing this CSV"));
+            return;
+          }
+          alert()
+              .setTitle("Import shared CSV into account")
+              .setItems(
+                  accountNames(accounts),
+                  (d, i) -> {
+                    importAccount = accounts.get(i).optString("id");
+                    importCsv(uri);
+                  })
+              .show();
+        } catch (Exception ex) {
+          error(ex);
+        }
+    }
+    if (sharedText != null) {
+      String text = sharedText;
+      sharedText = null;
+      try {
+        reviewReceipt(
+            ReceiptParser.parse(text, currency),
+            "text:" + fingerprint(text.getBytes(StandardCharsets.UTF_8)));
+      } catch (Exception ex) {
+        error(ex);
+      }
+    }
+  }
+
+  @Override
+  protected void onSaveInstanceState(Bundle state) {
+    if (cameraFile != null) state.putString("cameraPath", cameraFile.getAbsolutePath());
+    super.onSaveInstanceState(state);
+  }
 
   @Override
   public void onCreate(Bundle state) {
@@ -45,18 +116,26 @@ public class MainActivity extends Activity {
     repository = new LedgerRepository(this);
     colors();
     lockedScreen("Unlock your private financial ledger");
+    if (state != null && state.getString("cameraPath") != null) {
+      cameraFile = new File(state.getString("cameraPath"));
+      if (cameraFile.getParentFile() != null
+          && cameraFile.getParentFile().equals(new File(getCacheDir(), "receipt-capture")))
+        cameraUri =
+            androidx.core.content.FileProvider.getUriForFile(
+                this, "com.noesis.finance.capture", cameraFile);
+      else cameraFile = null;
+    }
+    receiveIntent(getIntent());
   }
 
   private void colors() {
-    boolean dark =
-        (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-            == Configuration.UI_MODE_NIGHT_YES;
-    bg = dark ? 0xff101820 : 0xfff2f5f6;
-    panel = dark ? 0xff1d2b36 : 0xffffffff;
-    fg = dark ? 0xffedf4f6 : 0xff172b38;
-    muted = dark ? 0xffb6c8d0 : 0xff4c626e;
-    accent = dark ? 0xff75d8bc : 0xff006e58;
-    warning = dark ? 0xffffc27b : 0xff865000;
+    tokens = new DesignTokens(this);
+    bg = tokens.background;
+    panel = tokens.surface;
+    fg = tokens.text;
+    muted = tokens.secondary;
+    accent = tokens.teal;
+    warning = tokens.amber;
   }
 
   @Override
@@ -69,7 +148,10 @@ public class MainActivity extends Activity {
   @Override
   protected void onStop() {
     super.onStop();
-    if (!picker && !authenticating) lock();
+    if (!picker && !authenticating) {
+      cancelDiscovery = true;
+      lock();
+    }
   }
 
   @Override
@@ -87,6 +169,10 @@ public class MainActivity extends Activity {
       @Override
       public AlertDialog create() {
         AlertDialog d = super.create();
+        if (d.getWindow() != null) {
+          d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+          d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
         dialogs.add(d);
         return d;
       }
@@ -98,7 +184,9 @@ public class MainActivity extends Activity {
     dialogs.clear();
     unlocked = false;
     ledger = null;
-    hidden = true;
+    captureDraft = null;
+    sessionEpoch++;
+    body = null;
     handler.removeCallbacks(expire);
     if (!isFinishing())
       lockedScreen(
@@ -169,10 +257,12 @@ public class MainActivity extends Activity {
     authenticating = false;
     try {
       ledger = repository.load();
+      currency = ledger.data.optString("primaryCurrency", currency);
       unlocked = true;
       authenticatedAt = SystemClock.elapsedRealtime();
       handler.postDelayed(expire, sessionLimit());
       render();
+      handleShared();
       if (deferredUri != null) {
         android.net.Uri uri = deferredUri;
         int request = deferredRequest;
@@ -224,17 +314,27 @@ public class MainActivity extends Activity {
     v.setAllCaps(false);
     v.setTextSize(14);
     v.setTextColor(fg);
-    v.setPadding(dp(8), dp(4), dp(8), dp(4));
+    v.setGravity(Gravity.CENTER);
+    v.setPadding(dp(14), dp(10), dp(14), dp(10));
     GradientDrawable shape = new GradientDrawable();
     shape.setColor(panel);
-    shape.setCornerRadius(dp(12));
+    shape.setCornerRadius(dp(14));
+    shape.setStroke(dp(1), tokens == null ? 0xffdde5ee : tokens.border);
     v.setBackground(
         new android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x3075d8bc), shape, null));
     v.setMinHeight(dp(48));
+    v.setMinimumHeight(dp(48));
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+    p.topMargin = dp(4);
+    p.bottomMargin = dp(12);
+    v.setLayoutParams(p);
     v.setOnClickListener(
         x -> {
-          if (!busy || label.equals("Lock") || label.equals("Unlock")) run.run();
+          if (!busy
+              || label.startsWith("Lock")
+              || label.equals("Unlock")
+              || label.startsWith("Cancel")) run.run();
         });
     return v;
   }
@@ -263,7 +363,7 @@ public class MainActivity extends Activity {
   }
 
   private String money(long amount) {
-    return hidden ? "•••• " + currency : Money.format(amount, currency);
+    return Money.format(amount, currency);
   }
 
   private void card(String label, String value, String note) {
@@ -296,189 +396,1087 @@ public class MainActivity extends Activity {
     colors();
     root = column();
     root.setBackgroundColor(bg);
-    root.setPadding(dp(16), dp(12), dp(16), dp(8));
+    root.setPadding(dp(20), dp(12), dp(20), dp(8));
+    if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
     root.setOnApplyWindowInsetsListener(
-        (v, i) -> {
+        (v, insets) -> {
           if (Build.VERSION.SDK_INT >= 30) {
-            android.graphics.Insets a = i.getInsets(WindowInsets.Type.systemBars());
-            v.setPadding(dp(16) + a.left, dp(12) + a.top, dp(16) + a.right, dp(8) + a.bottom);
+            android.graphics.Insets a = insets.getInsets(WindowInsets.Type.systemBars());
+            v.setPadding(dp(20) + a.left, dp(12) + a.top, dp(20) + a.right, dp(8) + a.bottom);
           }
-          return i;
+          return insets;
         });
-    root.addView(text("NOĒSIS  /  FINANCE", 23, fg));
-    LinearLayout top = new LinearLayout(this);
-    top.addView(
+    LinearLayout header = new LinearLayout(this);
+    header.setGravity(Gravity.CENTER_VERTICAL);
+    LinearLayout heading = column();
+    TextView brand = text("NOĒSIS", 21, fg);
+    brand.setTypeface(null, Typeface.BOLD);
+    heading.addView(brand);
+    heading.addView(text("Finance · " + page, 12, muted));
+    header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+    Button settings =
+        button(
+            "Settings",
+            () -> {
+              page = "Settings";
+              render();
+            });
+    settings.setContentDescription("Open settings and security");
+    header.addView(settings, new LinearLayout.LayoutParams(-2, dp(48)));
+    root.addView(header);
+    LinearLayout period = new LinearLayout(this);
+    Button month =
+        button(
+            selectedMonth.format(
+                java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)),
+            this::periodForm);
+    period.addView(month, new LinearLayout.LayoutParams(0, -2, 1));
+    Button currencies =
         button(
             currency,
-            () -> {
-              currency = currency.equals("RSD") ? "EUR" : "RSD";
-              render();
-            }),
-        new LinearLayout.LayoutParams(0, -2, 1));
-    top.addView(
-        button(
-            hidden ? "Show amounts" : "Hide amounts",
-            () -> {
-              hidden = !hidden;
-              render();
-            }),
-        new LinearLayout.LayoutParams(0, -2, 1));
-    top.addView(button("Lock", this::lock), new LinearLayout.LayoutParams(0, -2, 1));
-    root.addView(top);
+            () ->
+                alert()
+                    .setTitle("Display currency")
+                    .setItems(
+                        new String[] {"RSD", "EUR"},
+                        (d, i) -> {
+                          currency = new String[] {"RSD", "EUR"}[i];
+                          render();
+                        })
+                    .show());
+    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(76), -2);
+    cp.leftMargin = dp(12);
+    period.addView(currencies, cp);
+    root.addView(period);
+    operationProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+    operationProgress.setIndeterminate(true);
+    operationProgress.setVisibility(busy ? View.VISIBLE : View.GONE);
+    root.addView(operationProgress, new LinearLayout.LayoutParams(-1, dp(4)));
     ScrollView scroll = new ScrollView(this);
+    scroll.setFillViewport(false);
+    scroll.setClipToPadding(false);
     body = column();
+    body.setPadding(0, dp(12), 0, dp(12));
     scroll.addView(body);
     root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     try {
       switch (page) {
-        case "Ledger":
+        case "Accounts":
           showLedger();
           break;
-        case "Actions":
-          showActions();
+        case "Transactions":
+          showTransactions();
           break;
-        case "Future":
-          showFuture();
+        case "Spending":
+          showSpending();
+          break;
+        case "Goals":
+          showGoals();
           break;
         case "Noēsis":
           showNoesis();
+          break;
+        case "Settings":
+          showSettings();
+          break;
+        case "Review":
+          showActions();
+          break;
+        case "Safeguards":
+          showFuture();
+          break;
+        case "Email":
+          showEmail();
           break;
         default:
           overview();
       }
     } catch (Exception ex) {
-      body.addView(text("Data could not be displayed. " + safeMessage(ex), 16, warning));
+      body.addView(text("This view could not be displayed. " + safeMessage(ex), 16, warning));
     }
-    LinearLayout tabs = new LinearLayout(this);
-    for (String name : new String[] {"Overview", "Ledger", "Actions", "Future", "Noēsis"}) {
+    LinearLayout navigation = new LinearLayout(this);
+    navigation.setPadding(0, dp(8), 0, 0);
+    String[] names = {"Home", "Accounts", "Spending", "Goals", "Noēsis"};
+    String[] icons = {"⌂", "▤", "▥", "◎", "✦"};
+    for (int i = 0; i < names.length; i++) {
+      String name = names[i];
       Button tab =
           button(
-              name,
+              icons[i] + "\n" + name,
               () -> {
                 page = name;
+                accountFilter = null;
+                categoryFilter = null;
+                merchantFilter = null;
                 render();
               });
-      tab.setContentDescription(name + (page.equals(name) ? ", selected" : ""));
-      tab.setTextSize(12);
+      tab.setTextSize(11);
       tab.setMinWidth(0);
       tab.setMinimumWidth(0);
-      tab.setPadding(dp(2), dp(4), dp(2), dp(4));
-      tab.setSelected(page.equals(name));
-      if (page.equals(name)) {
-        tab.setTypeface(null, Typeface.BOLD);
+      tab.setPadding(0, dp(4), 0, dp(4));
+      tab.setContentDescription(
+          name
+              + ((name.equals(page) || name.equals("Accounts") && page.equals("Transactions"))
+                  ? ", selected"
+                  : ""));
+      tab.setSelected(name.equals(page));
+      if (name.equals(page)) {
         tab.setTextColor(accent);
+        tab.setTypeface(null, Typeface.BOLD);
       }
-      tabs.addView(tab, new LinearLayout.LayoutParams(0, -2, 1));
+      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+      if (i > 0) p.leftMargin = dp(4);
+      navigation.addView(tab, p);
     }
-    root.addView(tabs);
+    root.addView(navigation);
     setContentView(root);
     root.requestApplyInsets();
   }
 
+  private void navigate(String destination) {
+    page = destination;
+    render();
+  }
+
+  private void periodForm() {
+    LinearLayout box = form();
+    EditText field = input("Month YYYY-MM", selectedMonth.toString(), false);
+    box.addView(field);
+    dialog(
+        "Select financial period",
+        box,
+        () -> {
+          selectedMonth = YearMonth.parse(field.getText().toString());
+          rangeStart = null;
+          rangeEnd = null;
+          render();
+        });
+  }
+
+  private void title(String value) {
+    TextView label = text(value, 20, fg);
+    label.setTypeface(null, Typeface.BOLD);
+    label.setPadding(0, dp(8), 0, dp(12));
+    body.addView(label);
+  }
+
+  private void tapCard(Runnable action) {
+    View card = body.getChildAt(body.getChildCount() - 1);
+    card.setFocusable(true);
+    card.setClickable(true);
+    card.setOnClickListener(
+        v -> {
+          if (!busy) action.run();
+        });
+  }
+
+  private Button primary(String label, Runnable action) {
+    Button button = button(label, action);
+    GradientDrawable shape = new GradientDrawable();
+    shape.setColor(accent);
+    shape.setCornerRadius(dp(14));
+    button.setBackground(
+        new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x30ffffff), shape, null));
+    button.setTextColor(tokens.dark ? bg : 0xffffffff);
+    button.setTypeface(null, Typeface.BOLD);
+    return button;
+  }
+
+  private void twoActions(String first, Runnable a, String second, Runnable b) {
+    LinearLayout row = new LinearLayout(this);
+    LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, -2, 1);
+    left.rightMargin = dp(6);
+    left.bottomMargin = dp(16);
+    LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -2, 1);
+    right.leftMargin = dp(6);
+    right.bottomMargin = dp(16);
+    row.addView(button(first, a), left);
+    row.addView(button(second, b), right);
+    body.addView(row);
+  }
+
+  private void statPair(String leftLabel, long left, String rightLabel, long right) {
+    LinearLayout row = new LinearLayout(this);
+    for (int i = 0; i < 2; i++) {
+      LinearLayout box = column();
+      GradientDrawable shape = new GradientDrawable();
+      shape.setColor(panel);
+      shape.setCornerRadius(dp(16));
+      box.setBackground(shape);
+      box.setPadding(dp(14), dp(14), dp(14), dp(14));
+      box.addView(text(i == 0 ? leftLabel : rightLabel, 12, muted));
+      TextView value = text(money(i == 0 ? left : right), 20, fg);
+      value.setTypeface(null, Typeface.BOLD);
+      box.addView(value);
+      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+      p.bottomMargin = dp(16);
+      if (i == 0) p.rightMargin = dp(6);
+      else p.leftMargin = dp(6);
+      row.addView(box, p);
+    }
+    body.addView(row);
+  }
+
+  private long netSpent(YearMonth month) throws Exception {
+    return Planning.spending(ledger, currency, month.atDay(1), month.atEndOfMonth(), null, null);
+  }
+
+  private void progress(String label, long value, long target, String caption, Runnable action) {
+    LinearLayout box = column();
+    box.setPadding(dp(16), dp(14), dp(16), dp(14));
+    GradientDrawable shape = new GradientDrawable();
+    shape.setColor(panel);
+    shape.setCornerRadius(dp(16));
+    box.setBackground(shape);
+    box.addView(text(label, 15, fg));
+    box.addView(text(money(value) + (target >= 0 ? " / " + money(target) : ""), 16, accent));
+    ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+    bar.setMax(1000);
+    int filled =
+        target > 0
+            ? java.math.BigInteger.valueOf(Math.max(0, value))
+                .multiply(java.math.BigInteger.valueOf(1000))
+                .divide(java.math.BigInteger.valueOf(target))
+                .min(java.math.BigInteger.valueOf(1000))
+                .intValue()
+            : value > 0 && target == 0 ? 1000 : 0;
+    bar.setProgress(filled);
+    bar.setProgressTintList(
+        android.content.res.ColorStateList.valueOf(
+            value > target && target >= 0 ? warning : accent));
+    box.addView(bar, new LinearLayout.LayoutParams(-1, dp(8)));
+    box.addView(text(caption, 12, muted));
+    box.setContentDescription(label + ". " + money(value) + ". " + caption);
+    box.setFocusable(true);
+    box.setOnClickListener(
+        v -> {
+          if (!busy) action.run();
+        });
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+    p.bottomMargin = dp(14);
+    body.addView(box, p);
+  }
+
   private void overview() throws Exception {
     boolean ready = ledger.complete(currency, LocalDate.now());
-    long safe = ledger.safeToSpend(currency);
+    long balance = ledger.balance(currency), safe = ledger.safeToSpend(currency);
+    boolean any = !currentAccounts().isEmpty();
     card(
-        "Financial status",
-        !ready
-            ? "Insufficient or outdated data"
-            : safe < 0 ? "Important financial issue" : "Financial review recommended",
-        !ready
-            ? "Confirm every account and reservations at least weekly. Connections are not active."
-            : safe < 0
-                ? "Recorded funds do not cover protected funds and obligations."
-                : "Manual records confirmed. Missing bank transactions cannot be detected.");
-    card(
-        "Safe to spend",
-        ready ? money(safe) : "Not established",
-        "Recorded balance minus reserve, committed savings, pending expenses and unpaid"
-            + " obligations. Negative means shortfall.");
-    card(
-        "Recorded liquid assets",
-        money(ledger.balance(currency)),
-        "Accounts in " + currency + "; currencies are never silently combined.");
-    long income = ledger.flow(currency, "Income", YearMonth.now()),
-        expenses = ledger.flow(currency, "Expense", YearMonth.now()),
-        returns =
-            Math.addExact(
-                ledger.flow(currency, "Refund", YearMonth.now()),
-                ledger.flow(currency, "Reimbursement", YearMonth.now()));
-    card(
-        "Monthly cash flow",
-        money(Math.addExact(Math.subtractExact(income, expenses), returns)),
-        "Income "
-            + money(income)
-            + " · expenses "
-            + money(expenses)
-            + " · refunds/reimbursements "
-            + money(returns)
-            + ". Transfers excluded.");
+        "SAFE TO SPEND",
+        !any ? "Start with an account" : ready ? money(safe) : "Review data first",
+        !any
+            ? "Your balances and financial records stay on this device."
+            : ready
+                ? "After protected savings, unpaid obligations and pending costs."
+                : "Recorded net balances: " + money(balance) + " · not bank-connected");
+    tapCard(() -> navigate(any ? "Safeguards" : "Accounts"));
+    if (any && ready) body.addView(text("Recorded net balances: " + money(balance), 14, muted));
+    body.addView(primary("✦  Scour Email", () -> navigate("Email")));
+    twoActions(
+        "▣  Scan Bill",
+        this::scanBill,
+        "＋  Add Bill",
+        () -> {
+          newType = "Expense";
+          transactionForm(null);
+        });
+    if (!any) {
+      title("A simpler financial routine");
+      body.addView(
+          text(
+              "Add one account to begin. Email connection and monthly budget are optional setup"
+                  + " steps.",
+              15,
+              muted));
+      body.addView(primary("Add your first account", this::accountForm));
+      return;
+    }
+    body.addView(
+        button(
+            ready ? "✓ Records reviewed · view coverage" : "! Review data and safeguards",
+            () -> navigate("Review")));
+    statPair(
+        "Income received",
+        ledger.flow(currency, "Income", selectedMonth),
+        "Net spending",
+        netSpent(selectedMonth));
+    Planning.BudgetStatus budget =
+        Planning.status(ledger, currency, selectedMonth, Planning.OVERALL, LocalDate.now());
+    if (Planning.limit(ledger, currency, selectedMonth, Planning.OVERALL) == null) {
+      card("MONTHLY BUDGET", "Not set", "Choose an overall limit; category limits are optional.");
+      tapCard(() -> budgetForm(Planning.OVERALL));
+    } else
+      progress(
+          "Monthly budget · " + budget.state,
+          budget.spent,
+          budget.limit,
+          "Remaining " + money(budget.remaining) + " · tap to edit",
+          () -> budgetForm(Planning.OVERALL));
+    title("Where your money goes");
+    Map<String, Long> categories =
+        Planning.breakdown(
+            ledger, currency, selectedMonth.atDay(1), selectedMonth.atEndOfMonth(), false);
+    int shown = 0;
+    long sum = Math.max(1, netSpent(selectedMonth));
+    for (Map.Entry<String, Long> entry : categories.entrySet()) {
+      if (shown++ >= 3) break;
+      progress(
+          entry.getKey(),
+          entry.getValue(),
+          sum,
+          "Share of net spending · open transactions",
+          () -> openTransactions(null, entry.getKey(), null));
+    }
+    if (categories.isEmpty())
+      body.addView(text("Your spending breakdown appears after recorded expenses.", 14, muted));
+    body.addView(button("Explore spending", () -> navigate("Spending")));
+    long savings = Planning.savingsBalance(ledger, currency);
+    card("SAVINGS ACCOUNTS", money(savings), goalCount() + " goals · protected from safe-to-spend");
+    tapCard(() -> navigate("Goals"));
     JSONObject s = ledger.settings(currency);
+    if (s.optLong("bills") > 0) {
+      card(
+          "UNPAID OBLIGATIONS", money(s.optLong("bills")), "Manual reservation for upcoming bills");
+      tapCard(() -> navigate("Safeguards"));
+    }
     card(
-        "Upcoming obligations",
-        money(s.optLong("bills")),
-        "Unpaid only; exclude amounts already in the ledger.");
-    card(
-        "Protected funds",
-        money(Math.addExact(s.optLong("reserve"), s.optLong("committed"))),
-        "Emergency reserve plus separate committed savings; reserve each amount once.");
-    card(
-        "Data completeness",
-        ready ? "Manually confirmed" : "Review required",
-        "Last reservation review: "
-            + s.optString("reviewedOn", "Never")
-            + ". Last synchronization: never; integrations disabled.");
-    body.addView(button("Add transaction", () -> transactionForm(null)));
-    body.addView(button("Add account / opening balance", this::accountForm));
-    body.addView(text("Offline • encrypted on this device • amounts hidden by default", 13, muted));
+        "NOĒSIS",
+        ready && safe < 0
+            ? "Protected funds need attention"
+            : !ready
+                ? "Review missing or stale data"
+                : budget.level > 0 ? "Check this month's spending" : "Your next useful step",
+        !ready
+            ? "Confirm account balances and disjoint reservations."
+            : budget.level > 0
+                ? budget.state + " based on your recorded transactions."
+                : "Review savings goals and upcoming obligations.");
+    tapCard(() -> navigate("Noēsis"));
   }
 
   private void showLedger() throws Exception {
-    body.addView(text("Ledger", 24, fg));
-    body.addView(button("Add account", this::accountForm));
-    body.addView(button("Add transaction", () -> transactionForm(null)));
+    statPair(
+        "Net recorded position",
+        ledger.balance(currency),
+        "Savings accounts",
+        Planning.savingsBalance(ledger, currency));
+    twoActions(
+        "＋ Account",
+        this::accountForm,
+        "⇄ Transfer",
+        () -> {
+          newType = "Transfer";
+          transactionForm(null);
+        });
+    boolean any = false;
+    for (JSONObject account : currentAccounts()) {
+      if (account.optBoolean("archived")) continue;
+      any = true;
+      String id = account.getString("id");
+      long balance = ledger.accountBalance(id);
+      card(
+          account.getString("name"),
+          money(balance),
+          account.getString("kind") + " · manually confirmed " + account.getString("verifiedOn"));
+      tapCard(() -> accountMenu(account));
+    }
+    if (!any)
+      body.addView(
+          text(
+              "Add bank, cash or dedicated savings accounts. A debit card uses its underlying bank"
+                  + " account balance.",
+              15,
+              muted));
+    body.addView(button("Search transactions", () -> openTransactions(null, null, null)));
     body.addView(button("Import statement CSV", this::chooseImportAccount));
+    body.addView(button("Archived accounts", this::archivedAccounts));
     body.addView(
         button(
-            "Export all transactions CSV",
+            "Export transactions CSV",
             () ->
                 alert()
                     .setTitle("Plaintext export")
                     .setMessage(
-                        "CSV contains unencrypted financial records. Use encrypted backup for"
-                            + " recovery. Continue only to a trusted destination.")
+                        "Financial records will be exported without encryption. Use encrypted"
+                            + " backup for recovery.")
                     .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Export", (d, w) -> document(EXPORT))
+                    .setPositiveButton("Choose destination", (d, w) -> document(EXPORT))
                     .show()));
-    for (int i = 0; i < ledger.accounts().length(); i++) {
-      JSONObject a = ledger.accounts().getJSONObject(i);
-      if (!currency.equals(a.getString("currency"))) continue;
-      card(
-          a.getString("name"),
-          money(ledger.accountBalance(a.getString("id"))),
-          a.optString("kind") + " · confirmed " + a.getString("verifiedOn"));
-      body.addView(button("Confirm actual account balance", () -> confirmAccount(a)));
+  }
+
+  private void accountMenu(JSONObject account) {
+    try {
+      String id = account.getString("id");
+      alert()
+          .setTitle(account.getString("name"))
+          .setItems(
+              new String[] {
+                "View transactions",
+                "Confirm actual balance",
+                "Transfer funds",
+                "Archive empty account"
+              },
+              (d, which) -> {
+                if (which == 0) openTransactions(id, null, null);
+                else if (which == 1) confirmAccount(account);
+                else if (which == 2) {
+                  newType =
+                      "Savings".equals(account.optString("kind")) ? "Savings transfer" : "Transfer";
+                  transactionForm(null);
+                } else
+                  mutate(
+                      next -> {
+                        if (next.accountBalance(id) != 0)
+                          throw new IllegalArgumentException(
+                              "Move or reconcile the remaining balance before archiving");
+                        next.account(id).put("archived", true);
+                      });
+              })
+          .show();
+    } catch (Exception ex) {
+      error(ex);
     }
-    JSONArray all = ledger.transactions();
-    int shown = 0;
-    for (int i = all.length() - 1; i >= 0 && shown < 150; i--) {
-      JSONObject t = all.getJSONObject(i);
-      if (!currency.equals(t.getString("currency"))) continue;
-      shown++;
-      card(
-          t.getString("type") + " · " + t.getString("merchant"),
-          money(t.getLong("amount")),
-          t.getString("date")
-              + " · "
-              + t.getString("category")
-              + " · "
-              + ledger.account(t.getString("account")).getString("name")
-              + "\n"
-              + t.getString("description"));
-      body.addView(button("Review / edit / delete", () -> transactionForm(t)));
+  }
+
+  private void archivedAccounts() {
+    try {
+      List<JSONObject> accounts = new ArrayList<>();
+      for (JSONObject a : currentAccounts()) if (a.optBoolean("archived")) accounts.add(a);
+      if (accounts.isEmpty()) {
+        alert()
+            .setMessage("No archived accounts. Archiving keeps historical transactions.")
+            .setPositiveButton("OK", null)
+            .show();
+        return;
+      }
+      alert()
+          .setTitle("Restore archived account")
+          .setItems(
+              accountNames(accounts),
+              (d, i) ->
+                  mutate(
+                      next -> next.account(accounts.get(i).getString("id")).put("archived", false)))
+          .show();
+    } catch (Exception ex) {
+      error(ex);
     }
-    if (shown == 150)
-      body.addView(text("Showing 150 newest records. CSV includes the entire ledger.", 14, muted));
+  }
+
+  private void openTransactions(String account, String category, String merchant) {
+    accountFilter = account;
+    categoryFilter = category;
+    merchantFilter = merchant;
+    page = "Transactions";
+    render();
+  }
+
+  private void showTransactions() throws Exception {
+    title(
+        categoryFilter != null
+            ? categoryFilter
+            : merchantFilter != null ? merchantFilter : "Transactions");
+    EditText search = input("Search merchant, amount, description or category", "", false);
+    body.addView(search);
+    LinearLayout list = column();
+    body.addView(list);
+    fillTransactions(list, "");
+    search.addTextChangedListener(
+        new android.text.TextWatcher() {
+          public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+          public void onTextChanged(CharSequence s, int start, int before, int count) {
+            try {
+              fillTransactions(list, s.toString());
+            } catch (Exception ex) {
+              error(ex);
+            }
+          }
+
+          public void afterTextChanged(android.text.Editable e) {}
+        });
+  }
+
+  private void fillTransactions(LinearLayout list, String query) throws Exception {
+    list.removeAllViews();
+    String term = query.toLowerCase(Locale.ROOT).trim();
+    List<JSONObject> found = new ArrayList<>();
+    LocalDate from = rangeStart == null ? selectedMonth.atDay(1) : rangeStart,
+        to = rangeEnd == null ? selectedMonth.atEndOfMonth() : rangeEnd;
+    for (int i = 0; i < ledger.transactions().length(); i++) {
+      JSONObject t = ledger.transactions().getJSONObject(i);
+      LocalDate date = LocalDate.parse(t.getString("date"));
+      if (!currency.equals(t.getString("currency")) || date.isBefore(from) || date.isAfter(to))
+        continue;
+      if (accountFilter != null
+          && !accountFilter.equals(t.getString("account"))
+          && !accountFilter.equals(t.optString("toAccount"))) continue;
+      if (categoryFilter != null && !categoryFilter.equals(t.getString("category"))) continue;
+      if (merchantFilter != null && !merchantFilter.equals(t.getString("merchant"))) continue;
+      String haystack =
+          (t.getString("merchant")
+                  + " "
+                  + t.getString("description")
+                  + " "
+                  + t.getString("category")
+                  + " "
+                  + Money.decimal(t.getLong("amount"))
+                  + " "
+                  + t.getString("date"))
+              .toLowerCase(Locale.ROOT);
+      if (term.isEmpty() || haystack.contains(term)) found.add(t);
+    }
+    found.sort((a, b) -> b.optString("date").compareTo(a.optString("date")));
+    appendTransactions(list, found, 0);
+  }
+
+  private void appendTransactions(LinearLayout list, List<JSONObject> found, int offset) {
+    int end = Math.min(found.size(), offset + 50);
+    for (int i = offset; i < end; i++) {
+      JSONObject t = found.get(i);
+      Button row =
+          button(
+              t.optString("merchant")
+                  + "   "
+                  + money(t.optLong("amount"))
+                  + "\n"
+                  + t.optString("date")
+                  + " · "
+                  + t.optString("type")
+                  + " · "
+                  + t.optString("category"),
+              () -> transactionForm(t));
+      row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+      row.setTextSize(14);
+      list.addView(row);
+    }
+    if (end < found.size()) {
+      Button more = button("Load 50 more · " + (found.size() - end) + " remaining", () -> {});
+      more.setOnClickListener(
+          v -> {
+            list.removeView(more);
+            appendTransactions(list, found, end);
+          });
+      list.addView(more);
+    }
+    if (found.isEmpty()) list.addView(text("No matching transactions in this period.", 15, muted));
+  }
+
+  private void showSpending() throws Exception {
+    LocalDate from = rangeStart == null ? selectedMonth.atDay(1) : rangeStart,
+        to = rangeEnd == null ? selectedMonth.atEndOfMonth() : rangeEnd;
+    long spent = Planning.spending(ledger, currency, from, to, null, null);
+    card(
+        "NET SPENDING",
+        money(spent),
+        from + " — " + to + " · refunds reduce spending; transfers excluded");
+    twoActions("Date range", this::rangeForm, "Monthly budget", () -> budgetForm(Planning.OVERALL));
+    Planning.BudgetStatus overall =
+        Planning.status(ledger, currency, selectedMonth, Planning.OVERALL, LocalDate.now());
+    if (Planning.limit(ledger, currency, selectedMonth, Planning.OVERALL) != null)
+      progress(
+          selectedMonth + " budget · " + overall.state,
+          overall.spent,
+          overall.limit,
+          "Remaining " + money(overall.remaining),
+          () -> budgetForm(Planning.OVERALL));
+    twoActions(
+        byMerchant ? "✓ Merchants" : "Merchants",
+        () -> {
+          byMerchant = true;
+          render();
+        },
+        byMerchant ? "Categories" : "✓ Categories",
+        () -> {
+          byMerchant = false;
+          render();
+        });
+    Map<String, Long> rows = Planning.breakdown(ledger, currency, from, to, byMerchant);
+    if (rows.isEmpty())
+      body.addView(
+          text("No spending yet in this period. Add a bill or import records.", 15, muted));
+    for (Map.Entry<String, Long> entry : rows.entrySet()) {
+      String name = entry.getKey();
+      JSONObject cap =
+          byMerchant || rangeStart != null
+              ? null
+              : Planning.limit(ledger, currency, selectedMonth, name);
+      progress(
+          name,
+          entry.getValue(),
+          cap != null && cap.getBoolean("enabled") ? cap.getLong("limit") : Math.max(1, spent),
+          cap == null ? "Tap for underlying transactions" : "Monthly limit · tap for transactions",
+          () -> openTransactions(null, byMerchant ? null : name, byMerchant ? name : null));
+      if (!byMerchant) body.addView(button("Set " + name + " budget", () -> budgetForm(name)));
+    }
+    body.addView(
+        button(
+            "Add category limit",
+            () -> {
+              LinearLayout box = form();
+              EditText name = input("Category", "", false);
+              box.addView(name);
+              dialog("Category budget", box, () -> budgetForm(name.getText().toString().trim()));
+            }));
+    body.addView(
+        button(
+            "Reuse previous month's budgets",
+            () ->
+                mutate(
+                    next -> {
+                      JSONObject previous =
+                          Planning.budget(next, currency, selectedMonth.minusMonths(1));
+                      if (previous == null)
+                        throw new IllegalArgumentException("No budgets in the previous month");
+                      if (Planning.budget(next, currency, selectedMonth) != null)
+                        throw new IllegalArgumentException(
+                            "This month already has limits; edit them instead of overwriting");
+                      next.data
+                          .getJSONObject("budgets")
+                          .put(currency + ":" + selectedMonth, new JSONObject(previous.toString()));
+                    })));
+    title("Monthly spending trend");
+    for (int i = 2; i >= 0; i--) {
+      YearMonth month = selectedMonth.minusMonths(i);
+      long amount = netSpent(month);
+      progress(
+          month.format(java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)),
+          amount,
+          Math.max(1, Math.max(spent, amount)),
+          "Open this month's records",
+          () -> {
+            selectedMonth = month;
+            rangeStart = null;
+            rangeEnd = null;
+            render();
+          });
+    }
+    if (selectedMonth.equals(YearMonth.now()) && rangeStart == null) {
+      card(
+          "MONTH END RUN RATE",
+          money(Planning.monthEndProjection(spent, selectedMonth, LocalDate.now())),
+          "Linear estimate from elapsed days; preliminary if records are incomplete.");
+    }
+  }
+
+  private void rangeForm() {
+    alert()
+        .setTitle("Spending period")
+        .setItems(
+            new String[] {
+              "Selected month", "Last 3 months", "Last 6 months", "Current year", "Custom dates"
+            },
+            (d, i) -> {
+              if (i == 4) {
+                LinearLayout box = form();
+                EditText
+                    start = input("Start YYYY-MM-DD", selectedMonth.atDay(1).toString(), false),
+                    end = input("End YYYY-MM-DD", LocalDate.now().toString(), false);
+                box.addView(start);
+                box.addView(end);
+                dialog(
+                    "Custom period",
+                    box,
+                    () -> {
+                      LocalDate a = LocalDate.parse(start.getText().toString()),
+                          b = LocalDate.parse(end.getText().toString());
+                      if (b.isBefore(a))
+                        throw new IllegalArgumentException("End must follow start");
+                      rangeStart = a;
+                      rangeEnd = b;
+                      render();
+                    });
+              } else {
+                rangeStart =
+                    i == 0
+                        ? null
+                        : i == 1
+                            ? selectedMonth.minusMonths(2).atDay(1)
+                            : i == 2
+                                ? selectedMonth.minusMonths(5).atDay(1)
+                                : LocalDate.now().withDayOfYear(1);
+                rangeEnd = i == 0 ? null : i == 3 ? LocalDate.now() : selectedMonth.atEndOfMonth();
+                render();
+              }
+            })
+        .show();
+  }
+
+  private void budgetForm(String category) {
+    try {
+      if (category.isEmpty()) throw new IllegalArgumentException("Enter a category");
+      JSONObject old = Planning.limit(ledger, currency, selectedMonth, category);
+      LinearLayout box = form();
+      EditText
+          value =
+              input(
+                  "Monthly limit in " + currency,
+                  old == null ? "" : Money.decimal(old.getLong("limit")),
+                  true),
+          warningField =
+              input(
+                  "Warning percent",
+                  old == null ? "90" : String.valueOf(old.getInt("warning")),
+                  true);
+      CheckBox enabled = new CheckBox(this);
+      enabled.setText(R.string.enable_budget);
+      enabled.setChecked(old == null || old.getBoolean("enabled"));
+      box.addView(value);
+      box.addView(warningField);
+      box.addView(enabled);
+      box.addView(
+          text(
+              "Zero is a zero-spend budget. Disabled is different from missing. Category limits do"
+                  + " not reserve extra money.",
+              13,
+              muted));
+      dialog(
+          (category.equals("*") ? "Overall" : category) + " · " + selectedMonth,
+          box,
+          () -> {
+            Ledger next = ledger.copy();
+            Planning.setBudget(
+                next,
+                currency,
+                selectedMonth,
+                category,
+                Money.parse(value.getText().toString()),
+                enabled.isChecked(),
+                Integer.parseInt(warningField.getText().toString()));
+            commit(next);
+          });
+    } catch (Exception ex) {
+      error(ex);
+    }
+  }
+
+  private int goalCount() {
+    try {
+      int n = 0;
+      JSONArray goals = ledger.data.getJSONArray("goals");
+      for (int i = 0; i < goals.length(); i++)
+        if (currency.equals(goals.getJSONObject(i).getString("currency"))) n++;
+      return n;
+    } catch (Exception ex) {
+      return 0;
+    }
+  }
+
+  private void showGoals() throws Exception {
+    long savings = Planning.savingsBalance(ledger, currency), allocated = 0;
+    JSONArray goals = ledger.data.getJSONArray("goals");
+    for (int i = 0; i < goals.length(); i++)
+      if (currency.equals(goals.getJSONObject(i).getString("currency")))
+        allocated = Math.addExact(allocated, goals.getJSONObject(i).getLong("allocated"));
+    statPair("Actual savings", savings, "Unallocated", Math.subtractExact(savings, allocated));
+    twoActions(
+        "＋ Savings account",
+        () -> {
+          newAccountKind = "Savings";
+          accountForm();
+        },
+        "＋ Goal",
+        () -> goalForm(null));
+    body.addView(
+        button(
+            "Move money to savings",
+            () -> {
+              newType = "Savings transfer";
+              transactionForm(null);
+            }));
+    for (JSONObject a : currentAccounts())
+      if ("Savings".equals(a.getString("kind"))) {
+        card(
+            a.getString("name"),
+            money(ledger.accountBalance(a.getString("id"))),
+            "Allocated " + money(Planning.allocated(ledger, a.getString("id"))));
+        tapCard(() -> accountMenu(a));
+      }
+    title("Your goals");
+    if (goalCount() == 0)
+      body.addView(
+          text(
+              "Create a named goal linked to a savings account. Allocating funds does not create"
+                  + " another expense or subtract protected savings twice.",
+              15,
+              muted));
+    for (int i = 0; i < goals.length(); i++) {
+      JSONObject goal = goals.getJSONObject(i);
+      if (!currency.equals(goal.getString("currency"))) continue;
+      String pace =
+          goal.optString("deadline").isEmpty()
+              ? "No deadline"
+              : money(Planning.requiredMonthly(goal, LocalDate.now()))
+                  + " per month through "
+                  + goal.getString("deadline");
+      progress(
+          goal.getString("name"),
+          goal.getLong("allocated"),
+          goal.getLong("target"),
+          pace,
+          () -> goalMenu(goal));
+    }
+  }
+
+  private void goalMenu(JSONObject goal) {
+    alert()
+        .setTitle(goal.optString("name"))
+        .setItems(
+            new String[] {
+              "Edit goal and allocation", "Contribution history", "Delete goal allocation"
+            },
+            (d, i) -> {
+              if (i == 0) goalForm(goal);
+              else if (i == 1) {
+                StringBuilder history = new StringBuilder();
+                JSONArray rows = goal.optJSONArray("history");
+                for (int j = rows.length() - 1; j >= 0; j--) {
+                  JSONObject entry = rows.optJSONObject(j);
+                  history
+                      .append(entry.optString("date"))
+                      .append(" · ")
+                      .append(money(entry.optLong("after") - entry.optLong("before")))
+                      .append('\n');
+                }
+                alert()
+                    .setMessage(history.length() == 0 ? "No allocation changes" : history)
+                    .setPositiveButton("Close", null)
+                    .show();
+              } else
+                alert()
+                    .setTitle("Delete goal?")
+                    .setMessage(
+                        "This releases its allocation. Money remains in the savings account.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton(
+                        "Delete",
+                        (x, y) ->
+                            mutate(
+                                next -> {
+                                  JSONArray list = next.data.getJSONArray("goals");
+                                  for (int j = 0; j < list.length(); j++)
+                                    if (goal.optString("id")
+                                        .equals(list.getJSONObject(j).getString("id"))) {
+                                      next.audit("Delete goal", list.getJSONObject(j));
+                                      list.remove(j);
+                                      break;
+                                    }
+                                }))
+                    .show();
+            })
+        .show();
+  }
+
+  private void goalForm(JSONObject old) {
+    try {
+      List<JSONObject> savings = new ArrayList<>();
+      for (JSONObject a : currentAccounts())
+        if ("Savings".equals(a.getString("kind")) && !a.optBoolean("archived")) savings.add(a);
+      if (savings.isEmpty()) {
+        newAccountKind = "Savings";
+        accountForm();
+        return;
+      }
+      LinearLayout box = form();
+      EditText name = input("Goal name", old == null ? "" : old.getString("name"), false),
+          target = input("Target", old == null ? "" : Money.decimal(old.getLong("target")), true),
+          allocation =
+              input(
+                  "Allocate existing savings",
+                  old == null ? "0" : Money.decimal(old.getLong("allocated")),
+                  true),
+          deadline =
+              input(
+                  "Deadline YYYY-MM-DD (optional)",
+                  old == null ? "" : old.getString("deadline"),
+                  false);
+      Spinner account = spinner(accountNames(savings)),
+          priority = spinner(new String[] {"1 · highest", "2", "3 · normal", "4", "5 · lowest"});
+      priority.setSelection(old == null ? 2 : old.getInt("priority") - 1);
+      if (old != null)
+        for (int i = 0; i < savings.size(); i++)
+          if (savings.get(i).getString("id").equals(old.getString("account")))
+            account.setSelection(i);
+      for (View v : new View[] {name, account, target, allocation, deadline, priority})
+        box.addView(v);
+      box.addView(
+          text(
+              "Allocations are portions of money already in savings. Transfer money into the"
+                  + " account first.",
+              13,
+              muted));
+      dialog(
+          old == null ? "New savings goal" : "Edit savings goal",
+          box,
+          () -> {
+            Ledger next = ledger.copy();
+            Planning.putGoal(
+                next,
+                old == null ? null : old.getString("id"),
+                name.getText().toString(),
+                savings.get(account.getSelectedItemPosition()).getString("id"),
+                Money.parse(target.getText().toString()),
+                Money.parse(allocation.getText().toString()),
+                deadline.getText().toString().trim(),
+                priority.getSelectedItemPosition() + 1);
+            commit(next);
+          });
+    } catch (Exception ex) {
+      error(ex);
+    }
+  }
+
+  private void showSettings() {
+    title("Preferences and security");
+    body.addView(button("Financial safeguards and assumptions", () -> navigate("Safeguards")));
+    body.addView(button("Budget notifications and quiet hours", this::notificationForm));
+    body.addView(button("Email connections", () -> navigate("Email")));
+    body.addView(
+        button(
+            "Primary currency",
+            () ->
+                alert()
+                    .setTitle("Preferred currency")
+                    .setItems(
+                        new String[] {"RSD", "EUR"},
+                        (d, i) ->
+                            mutate(
+                                next -> {
+                                  currency = new String[] {"RSD", "EUR"}[i];
+                                  next.data.put("primaryCurrency", currency);
+                                }))
+                    .show()));
+    body.addView(
+        button(
+            "Automatic lock timeout",
+            () ->
+                alert()
+                    .setTitle("Lock after authentication")
+                    .setItems(
+                        new String[] {"1 minute", "2 minutes", "5 minutes"},
+                        (d, i) ->
+                            mutate(next -> next.data.put("lockMinutes", new int[] {1, 2, 5}[i])))
+                    .show()));
+    body.addView(button("Create encrypted backup", () -> document(BACKUP)));
+    body.addView(button("Restore encrypted backup", () -> document(RESTORE)));
+    body.addView(button("Review learned categories", this::rulesForm));
+    body.addView(button("View change history", this::history));
+    body.addView(button("Lock now", this::lock));
+    body.addView(button("Delete all local financial data", this::deleteAll));
+    body.addView(
+        text(
+            "Noēsis Finance 0.3.0 · debug evaluation\n"
+                + "Independent Android app. No desktop or server connection.",
+            13,
+            muted));
+  }
+
+  private void notificationForm() {
+    try {
+      JSONObject prefs = ledger.data.optJSONObject("preferences");
+      LinearLayout box = form();
+      CheckBox enabled = new CheckBox(this);
+      enabled.setText(R.string.enable_budget_alerts);
+      enabled.setChecked(prefs != null && prefs.optBoolean("budgetNotifications"));
+      EditText
+          start =
+              input(
+                  "Quiet hours start (0–23)",
+                  String.valueOf(prefs == null ? 22 : prefs.optInt("quietStart", 22)),
+                  true),
+          end =
+              input(
+                  "Quiet hours end (0–23)",
+                  String.valueOf(prefs == null ? 8 : prefs.optInt("quietEnd", 8)),
+                  true);
+      box.addView(enabled);
+      box.addView(start);
+      box.addView(end);
+      box.addView(
+          text(
+              "Alerts are checked after recorded changes. No continuous"
+                  + " monitoring. They require reviewed data. Refunds below 80% rearm a threshold;"
+                  + " equal quiet-hour values disable quiet hours.",
+              13, muted));
+      dialog(
+          "Budget alerts",
+          box,
+          () -> {
+            int a = Integer.parseInt(start.getText().toString()),
+                b = Integer.parseInt(end.getText().toString());
+            if (a < 0 || a > 23 || b < 0 || b > 23)
+              throw new IllegalArgumentException("Hours must be between 0 and 23");
+            Ledger next = ledger.copy();
+            next.data.put(
+                "preferences",
+                new JSONObject()
+                    .put("budgetNotifications", enabled.isChecked())
+                    .put("quietStart", a)
+                    .put("quietEnd", b));
+            commit(next);
+            if (enabled.isChecked()
+                && Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED)
+              requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, 91);
+          });
+    } catch (Exception ex) {
+      error(ex);
+    }
+  }
+
+  @Override
+  public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+    super.onRequestPermissionsResult(request, permissions, results);
+    if (request == 91 && unlocked && ledger != null) mutate(next -> {});
+  }
+
+  private void showNoesis() {
+    try {
+      title("Financial intelligence");
+      boolean ready = ledger.complete(currency, LocalDate.now());
+      card(
+          "DATA COVERAGE",
+          ready ? "Manually reviewed" : "Review required",
+          ready
+              ? "Account and reservation confirmations are recent."
+              : "Missing or stale balances can change every conclusion.");
+      tapCard(() -> navigate("Review"));
+      Planning.BudgetStatus state =
+          Planning.status(ledger, currency, selectedMonth, Planning.OVERALL, LocalDate.now());
+      if (Planning.limit(ledger, currency, selectedMonth, "*") != null) {
+        card(
+            "MONTHLY BUDGET",
+            state.state,
+            "Net spending " + money(state.spent) + " · remaining " + money(state.remaining));
+        tapCard(() -> navigate("Spending"));
+      }
+      if (ledger.safeToSpend(currency) < 0) {
+        card(
+            "PROTECTED FUNDS",
+            "A shortfall needs review",
+            money(ledger.safeToSpend(currency)) + " after current reservations");
+        tapCard(() -> navigate("Safeguards"));
+      }
+      if (goalCount() > 0) {
+        card(
+            "SAVINGS PLAN",
+            goalCount() + " goals",
+            money(Planning.savingsBalance(ledger, currency)) + " held in savings accounts");
+        tapCard(() -> navigate("Goals"));
+      }
+      body.addView(button("Review financial actions", () -> navigate("Review")));
+      body.addView(button("Scour Email and review discoveries", () -> navigate("Email")));
+      body.addView(button("Purchase affordability", this::purchaseForm));
+      body.addView(
+          text(
+              "Insights use the local ledger. External AI is not required. Email requires its own"
+                  + " authorization; a ChatGPT or Gemini subscription does not connect it.",
+              13,
+              muted));
+    } catch (Exception ex) {
+      error(ex);
+    }
   }
 
   private void confirmAccount(JSONObject a) {
@@ -508,7 +1506,7 @@ public class MainActivity extends Activity {
       card(
           "Review • missing or stale data",
           "Confirm your records",
-          "Add and confirm accounts, then review reservations in Future. Bank coverage is not"
+          "Add and confirm accounts, then review safeguards in Settings. Bank coverage is not"
               + " automatic.");
     if (ledger.safeToSpend(currency) < 0)
       card(
@@ -531,8 +1529,8 @@ public class MainActivity extends Activity {
     body.addView(text("Future", 24, fg));
     for (String[] f :
         new String[][] {
-          {"reserve", "Protected emergency reserve"},
-          {"committed", "Other committed savings"},
+          {"reserve", "Additional reserve outside savings accounts"},
+          {"committed", "Other protected funds outside savings accounts"},
           {"bills", "Unpaid upcoming obligations"},
           {"pending", "Unposted pending expenses"},
           {"goal", "Savings goal target"},
@@ -604,38 +1602,632 @@ public class MainActivity extends Activity {
             muted));
   }
 
-  private void showNoesis() {
-    body.addView(text("Noēsis", 24, fg));
-    body.addView(text("Your private financial subsystem", 18, accent));
+  private static final int PICK_RECEIPT = 21,
+      TAKE_RECEIPT = 22,
+      GMAIL_AUTH = 23,
+      TEXT_DOCUMENT = 24;
+  private java.io.File cameraFile;
+  private android.net.Uri cameraUri;
+  private String mailRequestAccount = "";
+  private boolean mailScanRequested;
+  private LocalDate scanFrom = LocalDate.now().withDayOfMonth(1), scanTo = LocalDate.now();
+  private volatile boolean cancelDiscovery;
+  private ProgressBar operationProgress;
+
+  private void scanBill() {
+    alert()
+        .setTitle("Scan Bill")
+        .setItems(
+            new String[] {
+              "Take a photo", "Choose receipt image", "Paste receipt text", "Add bill manually"
+            },
+            (d, i) -> {
+              if (i == 0) {
+                try {
+                  File directory = new File(getCacheDir(), "receipt-capture");
+                  if (!directory.exists() && !directory.mkdirs())
+                    throw new IOException("Camera storage unavailable");
+                  cameraFile = File.createTempFile("receipt-", ".jpg", directory);
+                  cameraUri =
+                      androidx.core.content.FileProvider.getUriForFile(
+                          this, "com.noesis.finance.capture", cameraFile);
+                  Intent intent =
+                      new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                          .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, cameraUri)
+                          .addFlags(
+                              Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                  | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  intent.setClipData(ClipData.newRawUri("Receipt capture", cameraUri));
+                  picker = true;
+                  startActivityForResult(intent, TAKE_RECEIPT);
+                } catch (Exception ex) {
+                  picker = false;
+                  error(
+                      new IOException(
+                          "No compatible camera is available. Choose an existing receipt image"
+                              + " instead."));
+                }
+              } else if (i == 1) {
+                Intent intent =
+                    new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .setType("image/*")
+                        .addCategory(Intent.CATEGORY_OPENABLE);
+                picker = true;
+                try {
+                  startActivityForResult(intent, PICK_RECEIPT);
+                } catch (ActivityNotFoundException ex) {
+                  picker = false;
+                  error(new IOException("No image document provider available"));
+                }
+              } else if (i == 2) pasteReceipt();
+              else {
+                newType = "Expense";
+                transactionForm(null);
+              }
+            })
+        .show();
+  }
+
+  private void pasteReceipt() {
+    LinearLayout box = form();
+    EditText text = input("Paste receipt text", "", false);
+    text.setMinLines(5);
+    box.addView(text);
+    dialog(
+        "Financial text",
+        box,
+        () ->
+            reviewReceipt(
+                ReceiptParser.parse(text.getText().toString(), currency),
+                "text:" + fingerprint(text.getText().toString().getBytes(StandardCharsets.UTF_8))));
+  }
+
+  private static String fingerprint(byte[] bytes) throws Exception {
+    return java.util.Base64.getEncoder()
+        .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+  }
+
+  private void setWorking(boolean value, String label) {
+    busy = value;
+    if (operationProgress != null)
+      operationProgress.setVisibility(value ? View.VISIBLE : View.GONE);
+    if (value) Toast.makeText(this, label, Toast.LENGTH_SHORT).show();
+  }
+
+  private void scanImage(android.net.Uri uri) {
+    if (busy) return;
+    long epoch = sessionEpoch;
+    setWorking(true, "Reading receipt on this device…");
+    worker.execute(
+        () -> {
+          byte[] bytes = null;
+          try {
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+              bytes = BackupCodec.readLimited(Objects.requireNonNull(in));
+            }
+            String source = "image:" + fingerprint(bytes);
+            String text = ReceiptOcr.recognize(bytes, 0);
+            ReceiptParser.Draft result = ReceiptParser.parse(text, currency);
+            runOnUiThread(
+                () -> {
+                  setWorking(false, "");
+                  if (unlocked && epoch == sessionEpoch) reviewReceipt(result, source);
+                });
+          } catch (Exception ex) {
+            runOnUiThread(
+                () -> {
+                  setWorking(false, "");
+                  if (unlocked && epoch == sessionEpoch)
+                    error(
+                        new IOException(
+                            "Receipt recognition failed. Try a sharper image, rotate the photo or"
+                                + " use manual entry."));
+                });
+          } finally {
+            if (bytes != null) Arrays.fill(bytes, (byte) 0);
+            if (cameraFile != null) {
+              cameraFile.delete();
+              cameraFile = null;
+              cameraUri = null;
+            }
+          }
+        });
+  }
+
+  private void reviewReceipt(ReceiptParser.Draft draft, String source) {
+    if (!unlocked) return;
+    try {
+      if (!draft.currency.equals(currency)) {
+        alert()
+            .setTitle("Receipt currency differs")
+            .setMessage(
+                "Detected "
+                    + draft.currency
+                    + ". Switch the displayed currency and choose its account before adding this"
+                    + " receipt.")
+            .setPositiveButton("OK", null)
+            .show();
+        return;
+      }
+      if (ledger.hasSource(source)) {
+        alert()
+            .setMessage(
+                "This exact image or text has already been added. Review its existing transaction"
+                    + " instead of duplicating it.")
+            .setPositiveButton("OK", null)
+            .show();
+        return;
+      }
+      if (!draft.kind.equals("Receipt")) {
+        alert()
+            .setTitle(draft.kind + " evidence")
+            .setMessage(
+                "This document is not proof of a cash payment. It was not added as income or an"
+                    + " expense. Statement/payslip extraction needs further review.")
+            .setPositiveButton("OK", null)
+            .show();
+        return;
+      }
+      String summary =
+          "Merchant: "
+              + (draft.merchant.isEmpty() ? "Needs confirmation" : draft.merchant)
+              + "\nDate: "
+              + (draft.date.isEmpty() ? "Needs confirmation" : draft.date)
+              + "\nTotal: "
+              + (draft.total == null
+                  ? "Needs confirmation"
+                  : Money.format(draft.total, draft.currency))
+              + "\n\n"
+              + String.join("\n", draft.issues)
+              + "\n\n"
+              + "OCR is a proposal. Confirm the actual payable total and transaction details. Latin"
+              + " script is supported; Cyrillic recognition is not guaranteed.";
+      alert()
+          .setTitle("Review receipt")
+          .setMessage(summary)
+          .setNegativeButton("Cancel", null)
+          .setPositiveButton(
+              "Edit proposed expense",
+              (d, w) -> {
+                try {
+                  captureDraft = draft.json().put("sourceId", source);
+                  newType = "Expense";
+                  transactionForm(null);
+                } catch (Exception ex) {
+                  error(ex);
+                }
+              })
+          .show();
+    } catch (Exception ex) {
+      error(ex);
+    }
+  }
+
+  private void showEmail() throws Exception {
+    title("Scour Email");
     body.addView(
         text(
-            "The deterministic ledger works offline. No records leave the device automatically."
-                + " Gmail, Wallet, Calendar, receipt OCR, AI and Noēsis server synchronization are"
-                + " not connected. No account passwords or API keys are requested.",
-            16,
-            fg));
-    body.addView(
-        button(
-            "Automatic lock timeout",
-            () ->
-                alert()
-                    .setTitle("Lock after authentication")
-                    .setItems(
-                        new String[] {"1 minute", "2 minutes", "5 minutes"},
-                        (d, i) ->
-                            mutate(next -> next.data.put("lockMinutes", new int[] {1, 2, 5}[i])))
-                    .setNegativeButton("Cancel", null)
-                    .show()));
-    body.addView(button("Create encrypted backup", () -> document(BACKUP)));
-    body.addView(button("Restore encrypted backup", () -> document(RESTORE)));
-    body.addView(button("Delete all local financial data", this::deleteAll));
-    body.addView(
-        text(
-            "Version 0.2.0 · debug evaluation build\n"
-                + "Restore replaces data after confirmation. Keep the password outside the app."
-                + " Uninstalling removes this device's key; use a portable encrypted backup first.",
-            14,
+            "Find financial emails in your independently authorized Gmail accounts. No ChatGPT or"
+                + " Gemini account is used. Discovery creates review items, never automatic cash"
+                + " transactions.",
+            15,
             muted));
+    if (!ledger.data.optBoolean("gmailConfigured")) {
+      card(
+          "ONE TIME GOOGLE SETUP",
+          "Not connected",
+          "Enable Gmail API and register this Android signing certificate in your Google Cloud"
+              + " project. No password or client secret belongs in this app.");
+      body.addView(button("Google setup instructions", this::emailSetup));
+      body.addView(
+          button(
+              "I completed Google Cloud setup",
+              () -> mutate(next -> next.data.put("gmailConfigured", true))));
+    } else body.addView(primary("Add / authorize Gmail account", () -> authorizeMail("", false)));
+    body.addView(button("Scan dates · " + scanFrom + " — " + scanTo, this::scanDates));
+    JSONArray accounts = ledger.data.getJSONArray("mailAccounts");
+    for (int i = 0; i < accounts.length(); i++) {
+      JSONObject a = accounts.getJSONObject(i);
+      String email = a.getString("email");
+      card(
+          email,
+          a.optString("status", "Ready"),
+          "Last completed scan: "
+              + a.optString("lastSuccess", "Never")
+              + "\n"
+              + a.optString("range", "No scan yet"));
+      tapCard(
+          () ->
+              alert()
+                  .setTitle(email)
+                  .setItems(
+                      new String[] {
+                        "Scan selected dates",
+                        "Scan since last success",
+                        "Reauthorize",
+                        "Disconnect and revoke"
+                      },
+                      (d, which) -> {
+                        if (which == 3) disconnectMail(email);
+                        else {
+                          if (which == 1) {
+                            String since = a.optString("lastScannedTo");
+                            if (!since.isEmpty()) scanFrom = LocalDate.parse(since).minusDays(3);
+                            scanTo = LocalDate.now();
+                          }
+                          authorizeMail(email, which < 2);
+                        }
+                      })
+                  .show());
+    }
+    if (busy) body.addView(button("Cancel email discovery", () -> cancelDiscovery = true));
+    title("Financial discoveries");
+    JSONArray evidence = ledger.data.getJSONArray("evidence");
+    int count = 0;
+    for (int i = evidence.length() - 1; i >= 0 && count < 50; i--) {
+      JSONObject item = evidence.getJSONObject(i);
+      if (!"Review".equals(item.optString("status"))) continue;
+      count++;
+      JSONObject draft = item.getJSONObject("draft");
+      card(
+          item.optString("subject"),
+          draft.optString("kind", "Document"),
+          item.getString("date")
+              + " · "
+              + item.getString("email")
+              + "\n"
+              + item.optInt("attachmentCount")
+              + " attachment(s) · extracted text needs review");
+      tapCard(() -> reviewDiscovery(item));
+    }
+    if (count == 0)
+      body.addView(
+          text(
+              "No documents waiting for review. Nothing has been fetched from a mailbox until you"
+                  + " authorize and run a scan.",
+              14,
+              muted));
+    body.addView(
+        text(
+            "Current scan reads matching message text and attachment metadata, up to 500 new"
+                + " messages per pass. PDF/XLSX attachment extraction, payslip history and"
+                + " scheduled background scans are not implemented. Repeat a partial scan to"
+                + " continue using stable message IDs; known evidence is skipped.",
+            13,
+            muted));
+    body.addView(button("Offline alternative · paste financial text", this::pasteReceipt));
+    body.addView(button("Import a bank CSV instead", this::chooseImportAccount));
+  }
+
+  private void emailSetup() {
+    alert()
+        .setTitle("Gmail authorization setup")
+        .setMessage(
+            "1. Create a Google Cloud project and enable Gmail API.\n"
+                + "2. Configure OAuth consent and add each intended testing account. Gmail"
+                + " read-only is a restricted scope.\n"
+                + "3. Register an Android OAuth client for com.noesis.finance and this APK's SHA-1"
+                + " signing certificate. The certificate is listed in the local setup guide.\n"
+                + "4. Return here and mark setup complete, then use Google's own account/consent"
+                + " dialog.\n\n"
+                + "No desktop backend, client secret or mailbox password is needed. External"
+                + " publication may require Google's verification. This authorization has not yet"
+                + " been verified on your phone.")
+        .setPositiveButton("Close", null)
+        .show();
+  }
+
+  private void scanDates() {
+    alert()
+        .setTitle("Financial email date range")
+        .setItems(
+            new String[] {
+              "Current month", "Previous month", "Current year", "Last 12 months", "Custom dates"
+            },
+            (d, i) -> {
+              LocalDate today = LocalDate.now();
+              if (i == 4) {
+                LinearLayout box = form();
+                EditText start = input("Start YYYY-MM-DD", scanFrom.toString(), false),
+                    end = input("End YYYY-MM-DD", scanTo.toString(), false);
+                box.addView(start);
+                box.addView(end);
+                dialog(
+                    "Email dates",
+                    box,
+                    () -> {
+                      LocalDate a = LocalDate.parse(start.getText().toString()),
+                          b = LocalDate.parse(end.getText().toString());
+                      if (b.isBefore(a) || b.isAfter(today))
+                        throw new IllegalArgumentException(
+                            "Use a valid range ending no later than today");
+                      scanFrom = a;
+                      scanTo = b;
+                      render();
+                    });
+              } else {
+                scanFrom =
+                    i == 0
+                        ? today.withDayOfMonth(1)
+                        : i == 1
+                            ? YearMonth.now().minusMonths(1).atDay(1)
+                            : i == 2 ? today.withDayOfYear(1) : today.minusMonths(12);
+                scanTo = i == 1 ? YearMonth.now().minusMonths(1).atEndOfMonth() : today;
+                render();
+              }
+            })
+        .show();
+  }
+
+  private void authorizeMail(String account, boolean scan) {
+    if (!unlocked || busy) return;
+    mailRequestAccount = account;
+    mailScanRequested = scan;
+    authenticating = true;
+    long epoch = sessionEpoch;
+    com.google.android.gms.auth.api.identity.AuthorizationRequest.Builder request =
+        com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
+            .setRequestedScopes(
+                Collections.singletonList(
+                    new com.google.android.gms.common.api.Scope(GmailDiscovery.SCOPE)))
+            .setOptOutIncludingGrantedScopes(true);
+    if (!account.isEmpty()) request.setAccount(new android.accounts.Account(account, "com.google"));
+    else
+      request.setPrompt(
+          com.google.android.gms.auth.api.identity.AuthorizationRequest.Prompt.SELECT_ACCOUNT);
+    com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this)
+        .authorize(request.build())
+        .addOnSuccessListener(
+            result -> {
+              if (epoch != sessionEpoch) {
+                authenticating = false;
+                return;
+              }
+              if (result.hasResolution()) {
+                try {
+                  startIntentSenderForResult(
+                      Objects.requireNonNull(result.getPendingIntent()).getIntentSender(),
+                      GMAIL_AUTH,
+                      null,
+                      0,
+                      0,
+                      0);
+                } catch (Exception ex) {
+                  authenticating = false;
+                  error(new IOException("Google consent could not be opened"));
+                }
+              } else {
+                authenticating = false;
+                authorizedMail(result.getAccessToken());
+              }
+            })
+        .addOnFailureListener(
+            ex -> {
+              authenticating = false;
+              if (unlocked)
+                error(
+                    new IOException(
+                        "Google authorization failed. Complete Android OAuth client setup, enable"
+                            + " Gmail API and add testing users. No mailbox was scanned."));
+            });
+  }
+
+  private void authorizedMail(String token) {
+    if (!unlocked || token == null) return;
+    long epoch = sessionEpoch;
+    boolean shouldScan = mailScanRequested;
+    String expected = mailRequestAccount, displayCurrency = currency;
+    LocalDate from = scanFrom, to = scanTo;
+    Set<String> known = new HashSet<>();
+    try {
+      JSONArray evidence = ledger.data.getJSONArray("evidence");
+      for (int i = 0; i < evidence.length(); i++)
+        known.add(evidence.getJSONObject(i).getString("id"));
+    } catch (Exception ex) {
+      error(ex);
+      return;
+    }
+    cancelDiscovery = false;
+    setWorking(true, shouldScan ? "Finding financial emails…" : "Checking Gmail authorization…");
+    if (shouldScan) body.addView(button("Cancel email discovery", () -> cancelDiscovery = true));
+    worker.execute(
+        () -> {
+          try {
+            GmailDiscovery.Api api = GmailDiscovery.authorized(token);
+            String email = api.get("profile").getString("emailAddress");
+            if (!expected.isEmpty() && !expected.equalsIgnoreCase(email))
+              throw new IOException(
+                  "Google returned a different account. Select the intended account again.");
+            GmailDiscovery.Result result =
+                shouldScan
+                    ? GmailDiscovery.scan(
+                        api,
+                        from,
+                        to,
+                        ZoneId.systemDefault(),
+                        known,
+                        displayCurrency,
+                        (seen, found) -> {},
+                        () -> cancelDiscovery || epoch != sessionEpoch)
+                    : null;
+            runOnUiThread(
+                () -> {
+                  setWorking(false, "");
+                  if (!unlocked || epoch != sessionEpoch) return;
+                  mutate(
+                      next -> {
+                        JSONArray accounts = next.data.getJSONArray("mailAccounts");
+                        JSONObject account = null;
+                        for (int i = 0; i < accounts.length(); i++)
+                          if (email.equals(accounts.getJSONObject(i).getString("email")))
+                            account = accounts.getJSONObject(i);
+                        if (account == null) {
+                          account = new JSONObject().put("email", email);
+                          accounts.put(account);
+                        }
+                        account.put(
+                            "status",
+                            result == null
+                                ? "Authorized"
+                                : result.truncated
+                                    ? "Partial scan · run again to continue"
+                                    : "Scan completed");
+                        if (result != null) {
+                          Set<String> existing = new HashSet<>();
+                          JSONArray evidence = next.data.getJSONArray("evidence");
+                          for (int i = 0; i < evidence.length(); i++)
+                            existing.add(evidence.getJSONObject(i).getString("id"));
+                          for (JSONObject item : result.observations)
+                            if (existing.add(item.getString("id"))) evidence.put(item);
+                          account.put("range", from + " — " + to);
+                          if (!result.truncated)
+                            account
+                                .put("lastSuccess", Instant.now().toString())
+                                .put("lastScannedTo", to.toString());
+                        }
+                      });
+                  if (result != null)
+                    alert()
+                        .setTitle(
+                            result.truncated
+                                ? "Partial financial discovery"
+                                : "Financial discovery complete")
+                        .setMessage(
+                            "One account scanned\n"
+                                + result.examined
+                                + " new messages examined\n"
+                                + result.observations.size()
+                                + " discoveries need review\n"
+                                + result.known
+                                + " known source IDs skipped\n"
+                                + "No cash transactions were automatically added. Attachments"
+                                + " require separate review.")
+                        .setPositiveButton("Review", (d, w) -> navigate("Email"))
+                        .show();
+                });
+          } catch (Exception ex) {
+            runOnUiThread(
+                () -> {
+                  setWorking(false, "");
+                  if (unlocked && epoch == sessionEpoch) {
+                    if (!expected.isEmpty())
+                      mutate(
+                          next -> {
+                            JSONArray accounts = next.data.getJSONArray("mailAccounts");
+                            for (int i = 0; i < accounts.length(); i++)
+                              if (expected.equals(accounts.getJSONObject(i).getString("email")))
+                                accounts
+                                    .getJSONObject(i)
+                                    .put("status", "Scan interrupted · retry or reauthorize");
+                          });
+                    error(ex);
+                  }
+                });
+          }
+        });
+  }
+
+  private void disconnectMail(String email) {
+    alert()
+        .setTitle("Disconnect Gmail account?")
+        .setMessage(
+            "Google access will be revoked for this app/account. Imported financial evidence"
+                + " remains in your encrypted ledger.")
+        .setNegativeButton("Cancel", null)
+        .setPositiveButton(
+            "Disconnect",
+            (d, w) -> {
+              com.google.android.gms.auth.api.identity.RevokeAccessRequest request =
+                  com.google.android.gms.auth.api.identity.RevokeAccessRequest.builder()
+                      .setAccount(new android.accounts.Account(email, "com.google"))
+                      .setScopes(
+                          Collections.singletonList(
+                              new com.google.android.gms.common.api.Scope(GmailDiscovery.SCOPE)))
+                      .build();
+              com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this)
+                  .revokeAccess(request)
+                  .addOnSuccessListener(
+                      result -> {
+                        if (unlocked)
+                          mutate(
+                              next -> {
+                                JSONArray accounts = next.data.getJSONArray("mailAccounts");
+                                for (int i = 0; i < accounts.length(); i++)
+                                  if (email.equals(accounts.getJSONObject(i).getString("email"))) {
+                                    accounts.remove(i);
+                                    break;
+                                  }
+                              });
+                      })
+                  .addOnFailureListener(
+                      ex ->
+                          error(
+                              new IOException(
+                                  "Google could not revoke access. Retry online or remove access in"
+                                      + " your Google account's connected-app settings.")));
+            })
+        .show();
+  }
+
+  private void reviewDiscovery(JSONObject item) {
+    try {
+      JSONObject draft = item.getJSONObject("draft");
+      alert()
+          .setTitle(draft.getString("kind"))
+          .setMessage(
+              item.getString("subject")
+                  + "\n"
+                  + item.getString("email")
+                  + "\n\n"
+                  + draft.getJSONArray("issues").join("\n")
+                  + "\n\n"
+                  + "This is evidence, not a settled bank entry. Confirm an actual payment before"
+                  + " creating an expense.")
+          .setNegativeButton("Later", null)
+          .setNeutralButton(
+              "Dismiss evidence",
+              (d, w) ->
+                  mutate(
+                      next -> {
+                        JSONArray all = next.data.getJSONArray("evidence");
+                        for (int i = 0; i < all.length(); i++)
+                          if (item.getString("id").equals(all.getJSONObject(i).getString("id")))
+                            all.getJSONObject(i).put("status", "Dismissed");
+                      }))
+          .setPositiveButton(
+              "Review payment",
+              (d, w) -> {
+                if (!"Receipt".equals(draft.optString("kind"))) {
+                  alert()
+                      .setMessage(
+                          "Payslips, statements and unpaid invoices require document-specific"
+                              + " reconciliation. No cash entry was created.")
+                      .setPositiveButton("OK", null)
+                      .show();
+                  return;
+                }
+                try {
+                  captureDraft =
+                      new JSONObject(draft.toString()).put("sourceId", item.getString("id"));
+                  if (!currency.equals(draft.getString("currency"))) {
+                    error(
+                        new IOException(
+                            "Switch to "
+                                + draft.getString("currency")
+                                + " before adding this payment"));
+                    captureDraft = null;
+                    return;
+                  }
+                  newType = "Expense";
+                  transactionForm(null);
+                } catch (Exception ex) {
+                  error(ex);
+                }
+              })
+          .show();
+    } catch (Exception ex) {
+      error(ex);
+    }
   }
 
   private LinearLayout form() {
@@ -681,8 +2273,11 @@ public class MainActivity extends Activity {
   private void commit(Ledger next) throws Exception {
     if (!unlocked || busy) throw new IOException("Unlock and wait for the current operation");
     next.validate();
+    java.util.List<BudgetNotifications.Alert> alerts =
+        BudgetNotifications.plan(this, next, LocalDate.now(), LocalTime.now());
     repository.save(next);
     ledger = next;
+    BudgetNotifications.post(this, alerts);
     handler.removeCallbacks(expire);
     handler.postDelayed(
         expire, Math.max(0, sessionLimit() - (SystemClock.elapsedRealtime() - authenticatedAt)));
@@ -712,7 +2307,10 @@ public class MainActivity extends Activity {
     EditText name = input("Account name", "", false),
         opening = input("Opening balance", "", true),
         date = input("Opening balance immediately before date", LocalDate.now().toString(), false);
-    Spinner kind = spinner(new String[] {"Bank", "Cash", "Savings", "Debit card", "Credit card"});
+    Spinner kind = spinner(new String[] {"Bank", "Cash", "Savings", "Credit card"});
+    kind.setSelection(
+        Arrays.asList("Bank", "Cash", "Savings", "Credit card").indexOf(newAccountKind));
+    newAccountKind = "Bank";
     box.addView(
         text(
             "Currency: "
@@ -757,11 +2355,16 @@ public class MainActivity extends Activity {
 
   private void transactionForm(JSONObject old) {
     try {
+      final JSONObject initialDraft = captureDraft;
+      captureDraft = null;
       List<JSONObject> accounts = currentAccounts();
       if (accounts.isEmpty()) {
         accountForm();
         return;
       }
+      if (old == null) accounts.removeIf(a -> a.optBoolean("archived"));
+      if (accounts.isEmpty())
+        throw new IllegalArgumentException("Restore or create an active account first");
       LinearLayout box = form();
       Spinner account = spinner(accountNames(accounts)),
           type = spinner(Ledger.TYPES),
@@ -781,6 +2384,21 @@ public class MainActivity extends Activity {
                   "Category (blank = learned / automatic)",
                   old == null ? "" : old.getString("category"),
                   false);
+      if (old == null) {
+        type.setSelection(Arrays.asList(Ledger.TYPES).indexOf(newType));
+        String last = ledger.data.optString("lastAccount");
+        for (int i = 0; i < accounts.size(); i++) {
+          if (last.equals(accounts.get(i).optString("id"))) account.setSelection(i);
+          if (newType.equals("Savings transfer")
+              && "Savings".equals(accounts.get(i).optString("kind"))) destination.setSelection(i);
+        }
+        if (initialDraft != null) {
+          amount.setText(
+              initialDraft.isNull("total") ? "" : Money.decimal(initialDraft.optLong("total")));
+          date.setText(initialDraft.optString("date"));
+          merchant.setText(initialDraft.optString("merchant"));
+        }
+      }
       if (old != null) {
         for (int i = 0; i < accounts.size(); i++) {
           if (accounts.get(i).getString("id").equals(old.getString("account")))
@@ -790,18 +2408,22 @@ public class MainActivity extends Activity {
         }
         type.setSelection(Arrays.asList(Ledger.TYPES).indexOf(old.getString("type")));
       }
+      for (View view : new View[] {amount, merchant, account, category, date}) box.addView(view);
+      LinearLayout advanced = column();
+      advanced.addView(text("Transaction type", 13, muted));
+      advanced.addView(type);
+      advanced.addView(description);
+      advanced.addView(text("Destination account (transfers only)", 13, muted));
+      advanced.addView(destination);
+      advanced.addView(text("Only same-currency internal transfers are supported.", 12, muted));
+      advanced.setVisibility(old != null || !newType.equals("Expense") ? View.VISIBLE : View.GONE);
       box.addView(
-          text(
-              "Transfers need another same-currency account. Cross-currency transfers are not"
-                  + " automated.",
-              14,
-              muted));
-      box.addView(text("From account", 14, muted));
-      box.addView(account);
-      box.addView(type);
-      for (View v : new View[] {amount, date, merchant, description, category}) box.addView(v);
-      box.addView(text("Destination (transfers only)", 14, muted));
-      box.addView(destination);
+          button(
+              "More options · income, refund or transfer",
+              () ->
+                  advanced.setVisibility(
+                      advanced.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE)));
+      box.addView(advanced);
       CheckBox remember = new CheckBox(this);
       remember.setText(R.string.remember_category);
       box.addView(remember);
@@ -847,7 +2469,13 @@ public class MainActivity extends Activity {
                     description.getText().toString(),
                     cat,
                     to,
-                    old == null ? "" : old.optString("sourceId"));
+                    old == null
+                        ? (initialDraft == null ? "" : initialDraft.optString("sourceId"))
+                        : old.optString("sourceId"));
+            if (old == null && ledger.hasSource(t.optString("sourceId")))
+              throw new IllegalArgumentException(
+                  "This financial source already exists in the ledger");
+            next.data.put("lastAccount", t.getString("account"));
             if (old != null) {
               t.put("id", old.getString("id"));
               t.put("sources", old.getJSONArray("sources"));
@@ -860,6 +2488,17 @@ public class MainActivity extends Activity {
               next.audit("Edit", old);
             }
             next.transactions().put(t);
+            if (initialDraft != null) {
+              JSONArray evidence = next.data.getJSONArray("evidence");
+              for (int e = 0; e < evidence.length(); e++)
+                if (initialDraft
+                    .optString("sourceId")
+                    .equals(evidence.getJSONObject(e).getString("id")))
+                  evidence
+                      .getJSONObject(e)
+                      .put("status", "Linked")
+                      .put("transactionId", t.getString("id"));
+            }
             if (remember.isChecked())
               next.data.getJSONObject("rules").put(Ledger.normalize(payer), cat);
             next.validate();
@@ -875,6 +2514,7 @@ public class MainActivity extends Activity {
                       "Separate purchase",
                       (d, w) -> {
                         try {
+
                           commit(proposal);
                         } catch (Exception ex) {
                           error(ex);
@@ -1043,6 +2683,35 @@ public class MainActivity extends Activity {
   @Override
   protected void onActivityResult(int request, int result, Intent intent) {
     super.onActivityResult(request, result, intent);
+    if (request == GMAIL_AUTH) {
+      authenticating = false;
+      if (unlocked && SystemClock.elapsedRealtime() - authenticatedAt >= sessionLimit()) lock();
+      if (result == RESULT_OK && unlocked)
+        try {
+          authorizedMail(
+              com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this)
+                  .getAuthorizationResultFromIntent(intent)
+                  .getAccessToken());
+        } catch (Exception ex) {
+          error(new IOException("Google consent was not completed. No mailbox was scanned."));
+        }
+      return;
+    }
+    if (request == TAKE_RECEIPT) {
+      picker = false;
+      if (unlocked && SystemClock.elapsedRealtime() - authenticatedAt >= sessionLimit()) lock();
+      if (result == RESULT_OK && cameraUri != null) {
+        if (!unlocked) {
+          deferredUri = cameraUri;
+          deferredRequest = PICK_RECEIPT;
+        } else scanImage(cameraUri);
+      } else if (cameraFile != null) {
+        cameraFile.delete();
+        cameraFile = null;
+        cameraUri = null;
+      }
+      return;
+    }
     if (request == AUTH) {
       authenticating = false;
       if (result == RESULT_OK) authenticated();
@@ -1061,6 +2730,10 @@ public class MainActivity extends Activity {
   }
 
   private void handleDocument(int request, android.net.Uri uri) {
+    if (request == PICK_RECEIPT) {
+      scanImage(uri);
+      return;
+    }
     if (request == EXPORT) {
       try {
         String contents = csvExport(ledger);
@@ -1153,6 +2826,7 @@ public class MainActivity extends Activity {
                 });
           } else {
             busy = true;
+            long restoreEpoch = sessionEpoch;
             worker.execute(
                 () -> {
                   try {
@@ -1171,7 +2845,7 @@ public class MainActivity extends Activity {
                     runOnUiThread(
                         () -> {
                           busy = false;
-                          if (!unlocked) return;
+                          if (!unlocked || restoreEpoch != sessionEpoch) return;
                           alert()
                               .setTitle("Replace current ledger?")
                               .setMessage(
@@ -1185,7 +2859,11 @@ public class MainActivity extends Activity {
                                   "Replace",
                                   (d, w) -> {
                                     try {
-                                      if (!unlocked || busy)
+                                      if (!unlocked
+                                          || busy
+                                          || restoreEpoch != sessionEpoch
+                                          || SystemClock.elapsedRealtime() - authenticatedAt
+                                              >= sessionLimit())
                                         throw new IOException(
                                             "Authenticate again before restoring");
                                       restored.audit("Restore validated backup", new JSONObject());

@@ -1,24 +1,34 @@
-# Architecture
+# Architecture — 0.3.0
 
-Native Java, API 26+, application ID `com.noesis.finance`. The initial Java UI is retained and reorganized, avoiding an unrelated language/framework migration before reliability is established. No third-party library is included in the production runtime. AndroidX/JUnit and a JVM JSON implementation are test-only dependencies.
+Native Java, API 26+, application ID `com.noesis.finance`. The existing native implementation is retained. Production dependencies now include Google Play services authorization, bundled ML Kit Latin text recognition, AndroidX Core and ExifInterface. No backend or desktop synchronization belongs to the current programme.
 
-- `Money`: exact minor units, Serbian/English decimal parsing, explicit-rate currency conversion with half-even rounding, configurable lesson price arithmetic.
-- `Ledger`: accounts, original transaction values, transfers, refunds, monthly flows, reserved funds, deterministic categorization, duplicate candidates, schema validation and encrypted modification history. Independent of Android and AI.
-- `StatementCsv`: strict reusable seven-column UTF-8 import profile, source IDs and content fingerprints, all-or-nothing candidate construction. Review precedes persistence. Equal amounts never imply an exact duplicate.
-- `LedgerRepository`: single-writer, bounded, AES-256-GCM encrypted snapshot in Android no-backup storage. AtomicFile, explicit fsync and saved-byte verification. The UI switches to a candidate only after a successful save. Explicit restoration creates a new Keystore key, allowing recovery when an old device key is lost.
-- `BackupCodec`: separate portable AES-GCM envelope with random salt/nonce and PBKDF2-HMAC-SHA256 (600,000 iterations, 256-bit key). Android and JVM round-trip tests use synthetic records.
-- `MainActivity`: five primary sections, document-picker operations, privacy mode, system theme, device authentication and background backup KDF. It does not provide networking or AI inference.
+## Components
 
-The snapshot is capped at 16 MiB, 20,000 transactions and 1,000 accounts. The ledger list renders the newest 150 entries; export includes all entries. This is a deliberately small offline store, not a scalable multi-device database. Reviewed encrypted Room/SQLCipher migration is a later phase, rather than claiming ordinary SQLite is encrypted.
+- `Money`: exact checked minor-unit arithmetic, decimal parsing and explicit dated-rate conversion helpers.
+- `Ledger`: accounts, canonical transactions, transfers/refunds, coverage, categorization, duplicate warnings and encrypted audit history. Schema 2 adds budgets, goals, notification state and discovery evidence/account records.
+- `Planning`: Android-independent monthly/category budget calculation, spending breakdown, projections, actual savings, goal allocations/history and validation.
+- `BudgetPolicy`: Android-independent threshold crossing, persisted deduplication, rearming and quiet hours. `BudgetNotifications` bridges these signals to private Android notifications after a successful save.
+- `StatementCsv`: strict seven-column UTF-8 import, stable source IDs, fingerprints and all-or-nothing reviewed candidates.
+- `ReceiptParser`: conservative deterministic observations, explicit payable totals and document classification. `ReceiptOcr` bounds and orients images and runs the bundled Latin recognizer off the UI thread. Human review precedes posting.
+- `GmailDiscovery`: fixed-host HTTPS Gmail read-only adapter, pagination/cancellation, date bounds, MIME body extraction and stable evidence IDs. Authorization uses Google's native AuthorizationClient. No AI interprets messages, and no discovered document automatically creates a cash entry.
+- `LedgerRepository`: bounded AES-256-GCM snapshot in no-backup storage, authenticated Keystore key, AtomicFile/fsync and saved-byte verification. UI switches to a candidate only after successful persistence.
+- `BackupCodec`: independent portable AES-GCM envelope with random salt/nonce and PBKDF2-HMAC-SHA256 (600,000 iterations). Explicit restore validates first and rotates the device key.
+- `DesignTokens`: shared palette/spacing. `MainActivity`: Home/Accounts/Spending/Goals/Noēsis navigation, forms, authentication and worker orchestration. The activity remains large; further extraction should preserve tested behavior rather than introduce a framework rewrite.
 
-## Financial assumptions
+## Financial meaning
 
-Every account opening balance is immediately before its first recorded date. A debit card and its underlying bank account must not both represent the same funds. Credit liabilities use negative opening balances. Transfers are single linked transactions in the same currency, crediting the destination without creating income/expense. Cross-currency transfers are not automated.
+Opening balances are immediately before recorded history. Credit liabilities are negative. Same-currency transfers are one linked transaction, with no income/expense. Refunds and reimbursements reduce net spending. Debit cards must not duplicate their underlying bank funds. RSD/EUR are never silently combined.
 
-Safe to spend = net recorded account balances − protected reserve − separate committed savings − unpaid obligations − unposted pending expenses. These four reservations must be disjoint. Posted costs must not be reserved again. Forecast income is excluded from current spending power. The app cannot infer missing bank transactions; manual confirmations expire after seven days. Forecasts are basic constant-flow scenarios, not guarantees.
+Safe-to-spend protects actual positive savings balances, positive credit-card balances, additional reserve/committed funds outside savings, unpaid bills and unposted pending expenses. Goal allocations are reservations within savings, not another subtraction. Allocations across goals cannot exceed the linked account's actual funds. Expected income does not create current spending power. Manual coverage expires after seven days and cannot prove all bank records are present.
 
-## Data lifecycle and migrations
+Monthly budgets are separate by currency/month/category and distinguish absent, disabled and explicit zero caps. Custom range spending does not imply a monthly budget comparison. Month-end run rate is a simple labeled linear estimate, not a guarantee.
 
-Schema 1 is the first encrypted ledger schema. Unsupported schemas are rejected, preserving the file. The original SharedPreferences prototype is detected and blocked rather than silently converted or overwritten. A tested legacy migration is still required for installations containing real prototype data. Portable restore replaces data only after full decrypt/schema validation and explicit confirmation; it is not a merge. All future migrations must be transactional and retain a tested recovery path.
+## Data lifecycle and limits
 
-UI previews in the test APK inject synthetic in-memory data to inspect layout and locking. This is test instrumentation, not a production authentication bypass. Positive biometric/PIN authentication needs a secure phone test.
+Schema 1 encrypted data is upgraded in memory to schema 2, preserving account/transaction history and adding empty new collections. Existing savings invalidate old coverage so outside-savings reservations must be reviewed. Persistence occurs through the existing validated atomic save. Unknown schemas fail closed. Original plaintext SharedPreferences installations remain detected/blocked pending a tested migration.
+
+Snapshots are bounded to 16 MiB, 20,000 transactions and 1,000 accounts. Transaction UI is paginated; export covers all records. Gmail stores reviewed evidence separately from canonical cash entries, with stable source links. Current evidence includes body observations and attachment metadata, not attachment payload parsing. Cancellation discards an uncommitted scan batch; there is no durable WorkManager/history-cursor discovery yet.
+
+Tokens are transient worker values managed through Google authorization; they are not serialized in the ledger or backup. Local OCR does not upload images. Camera captures use private cache/FileProvider and are removed after processing/cancellation; crash-leftover cache cleanup remains a hardening item. No external AI, payment execution, server pairing or desktop synchronization exists.
+
+Tests use synthetic records, isolated storage/key namespaces and in-memory UI fixtures. Layout measurements on an Android TV do not establish secure-phone authentication or phone compatibility.

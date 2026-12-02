@@ -6,7 +6,7 @@ import org.json.*;
 
 /** Single authoritative document; repository commits full validated snapshots atomically. */
 public final class Ledger {
-  public static final int SCHEMA = 1;
+  public static final int SCHEMA = 2;
   public static final String[] TYPES = {
     "Expense",
     "Income",
@@ -21,6 +21,23 @@ public final class Ledger {
 
   public Ledger(JSONObject value) throws JSONException {
     data = value;
+    if (data.optInt("schema") == 1) {
+      data.put("budgets", new JSONObject())
+          .put("goals", new JSONArray())
+          .put("notificationState", new JSONObject())
+          .put("mailAccounts", new JSONArray())
+          .put("evidence", new JSONArray());
+      boolean savings = false;
+      for (int i = 0; i < data.getJSONArray("accounts").length(); i++)
+        if ("Savings".equals(data.getJSONArray("accounts").getJSONObject(i).optString("kind")))
+          savings = true;
+      if (savings) {
+        JSONObject s = data.getJSONObject("settings");
+        for (String c : new String[] {"RSD", "EUR"})
+          if (s.has(c)) s.getJSONObject(c).remove("reviewedOn");
+      }
+      data.put("schema", SCHEMA);
+    }
     validate();
   }
 
@@ -34,6 +51,11 @@ public final class Ledger {
                 "settings",
                 new JSONObject().put("EUR", new JSONObject().put("targetIncome", 200000)))
             .put("rules", new JSONObject())
+            .put("budgets", new JSONObject())
+            .put("goals", new JSONArray())
+            .put("notificationState", new JSONObject())
+            .put("mailAccounts", new JSONArray())
+            .put("evidence", new JSONArray())
             .put("history", new JSONArray()));
   }
 
@@ -144,6 +166,12 @@ public final class Ledger {
   public long safeToSpend(String currency) throws JSONException {
     JSONObject s = settings(currency);
     long available = balance(currency);
+    available = Math.subtractExact(available, Planning.savingsBalance(this, currency));
+    for (int i = 0; i < accounts().length(); i++) {
+      JSONObject a = accounts().getJSONObject(i);
+      if (currency.equals(a.getString("currency")) && "Credit card".equals(a.optString("kind")))
+        available = Math.subtractExact(available, Math.max(0, accountBalance(a.getString("id"))));
+    }
     for (String k : new String[] {"reserve", "bills", "pending", "committed"})
       available = Math.subtractExact(available, s.optLong(k));
     return available; // Preserve deficits. Inputs must represent disjoint, unposted reservations.
@@ -251,6 +279,9 @@ public final class Ledger {
     data.getJSONObject("settings");
     data.getJSONObject("rules");
     data.getJSONArray("history");
+    data.getJSONObject("notificationState");
+    data.getJSONArray("mailAccounts");
+    data.getJSONArray("evidence");
     Set<String> ids = new HashSet<>(), sources = new HashSet<>();
     for (int i = 0; i < accounts().length(); i++) {
       JSONObject a = accounts().getJSONObject(i);
@@ -332,6 +363,7 @@ public final class Ledger {
       balance(c);
       safeToSpend(c);
     }
+    Planning.validate(this);
   }
 
   private static long exactLong(JSONObject o, String k) throws JSONException {

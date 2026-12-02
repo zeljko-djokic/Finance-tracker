@@ -11,3 +11,5 @@ Retain deterministic financial logic independent of Android and AI. Imported doc
 Build with the checked-in Gradle wrapper and JDK 17. Run unit tests, lint and assembleDebug after meaningful changes. Use connected instrumentation only on authorized test hardware; never clear an existing installation's data. Report device verification separately from compilation.
 
 Update PROJECT_STATUS.md at every milestone: completed changes, actual checks, remaining work, blockers, decisions and exact next action. Follow the phased roadmap. Prefer small maintainable changes over an unnecessary framework rewrite.
+
+Current programme excludes desktop synchronization and all server pairing/backend work. Preserve five primary sections: Home, Accounts, Spending, Goals, Noēsis. Scour Email is a priority; report Cloud setup and live verification separately from code. Never claim attachment extraction or background scanning until implemented and verified. Keep NEXT_STEPS.md, security and integration documents consistent with the actual permissions and dependencies. Do not reintroduce a prominent Hide/Show control.
